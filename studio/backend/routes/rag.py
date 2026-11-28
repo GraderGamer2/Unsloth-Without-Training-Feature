@@ -700,6 +700,9 @@ def import_research_source(
             return False
         if candidate.get("projectId"):
             return candidate["projectId"] == project_id
+        config = candidate.get("config") or {}
+        if config.get("projectGrounded") and (config.get("ragScope") or {}).get("project_id") != project_id:
+            return False
         thread = get_chat_thread(candidate["threadId"])
         return bool(thread and thread.get("projectId") == project_id)
 

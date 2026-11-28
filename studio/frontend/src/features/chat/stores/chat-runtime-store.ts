@@ -2635,6 +2635,7 @@ type ChatRuntimeStore = {
   imageToolsEnabled: boolean;
   deepResearchEnabled: boolean;
   researchDepth: "deep" | "exhaustive";
+  researchProjectWebEnabled: boolean;
   researchWebsitePolicy: ResearchWebsitePolicy;
   researchModelTimeoutSeconds: number;
   researchMcpSources: ResearchMcpSource[];
@@ -2921,6 +2922,7 @@ type ChatRuntimeStore = {
   setImageToolsEnabled: (enabled: boolean) => void;
   setDeepResearchEnabled: (enabled: boolean) => void;
   setResearchDepth: (depth: "deep" | "exhaustive") => void;
+  setResearchProjectWebEnabled: (enabled: boolean) => void;
   setResearchWebsitePolicy: (policy: ResearchWebsitePolicy) => void;
   setResearchModelTimeoutSeconds: (seconds: number) => void;
   setResearchMcpSources: (sources: ResearchMcpSource[]) => void;
@@ -4565,6 +4567,7 @@ export const useChatRuntimeStore = create<ChatRuntimeStore>((set, get) => ({
   imageToolsEnabled: loadBool(CHAT_IMAGE_TOOLS_ENABLED_KEY, false),
   deepResearchEnabled: loadBool(CHAT_DEEP_RESEARCH_ENABLED_KEY, false),
   researchDepth: "deep",
+  researchProjectWebEnabled: false,
   researchWebsitePolicy: loadResearchWebsitePolicy(),
   researchModelTimeoutSeconds: loadResearchModelTimeoutSeconds(),
   researchMcpSources: loadResearchMcpSources(),
@@ -5847,6 +5850,8 @@ export const useChatRuntimeStore = create<ChatRuntimeStore>((set, get) => ({
       };
     }),
   setResearchDepth: (researchDepth) => set((state) => ({ researchDepth, queuedSettingsEpoch: state.queuedSettingsEpoch + 1 })),
+  setResearchProjectWebEnabled: (researchProjectWebEnabled) =>
+    set((state) => ({ researchProjectWebEnabled, queuedSettingsEpoch: state.queuedSettingsEpoch + 1 })),
   setDeepResearchEnabled: (deepResearchEnabled) =>
     set((state) => {
       if (

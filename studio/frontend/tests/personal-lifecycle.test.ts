@@ -65,3 +65,18 @@ test("failed download polling re-arms once and stop removes the timer", async ()
   document.dispatchEvent(new Event("visibilitychange"));
   assert.equal(calls, 2);
 });
+
+import { readFile } from "node:fs/promises";
+test("new project chat mounts its own thread-scoped research activity host", async () => {
+  const page = await readFile(new URL("../src/features/chat/chat-page.tsx", import.meta.url), "utf8");
+  const landing = page.slice(page.indexOf("function ProjectLanding("), page.indexOf("<ProjectComposer", page.indexOf("function ProjectLanding(")));
+  assert.match(landing, /state\.sessions\[id\]\?\.run\.threadId === pendingNewThreadId/);
+  assert.match(landing, /<ResearchActivityPanel[\s\S]*?runId=\{projectResearchRunId\}/);
+  assert.match(landing, /<ResearchActivitySheet[\s\S]*?runId=\{projectResearchRunId\}/);
+});
+test("web opt-in travels with the queued analysis settings", async () => {
+  const queue = await readFile(new URL("../src/features/chat/utils/queued-chat-run-settings.ts", import.meta.url), "utf8");
+  const adapter = await readFile(new URL("../src/features/chat/api/chat-adapter.ts", import.meta.url), "utf8");
+  assert.match(queue, /"researchProjectWebEnabled"/);
+  assert.match(adapter, /projectIdForResearch && projectWebEnabledAtSend \? \{ projectWebEnabled: true \}/);
+});

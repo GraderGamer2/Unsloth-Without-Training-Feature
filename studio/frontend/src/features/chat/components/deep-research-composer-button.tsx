@@ -273,9 +273,16 @@ function McpSourceList({
 
 export function DeepResearchComposerButton({
   onConfigure,
+  projectResearch = false,
 }: {
   onConfigure: () => void;
+  projectResearch?: boolean;
 }) {
+  const depth = useChatRuntimeStore((state) => state.researchDepth);
+  const webEnabled = useChatRuntimeStore((state) => state.researchProjectWebEnabled);
+  const title = projectResearch
+    ? `${depth === "exhaustive" ? "Exhaustive" : "Deep"} analysis${webEnabled ? " + web" : ""}`
+    : "Deep research";
   const enabled = useChatRuntimeStore((state) => state.deepResearchEnabled);
   const setEnabled = useChatRuntimeStore(
     (state) => state.setDeepResearchEnabled,
@@ -288,10 +295,10 @@ export function DeepResearchComposerButton({
       type="button"
       onClick={onConfigure}
       className="composer-pill-btn"
-      data-pill-label="Deep research"
+      data-pill-label={title}
       data-active="true"
-      aria-label="Configure Deep Research website access"
-      title="Configure website access"
+      aria-label={projectResearch ? "Configure source analysis and web access" : "Configure Deep Research website access"}
+      title={projectResearch ? "Configure source analysis and web access" : "Configure website access"}
     >
       <span
         role="button"
@@ -307,7 +314,7 @@ export function DeepResearchComposerButton({
         <HugeiconsIcon icon={Telescope02Icon} className="size-[calc(15px*var(--ui-space-scale,1))]" />
         <HugeiconsIcon icon={Cancel01Icon} className="composer-pill-x" />
       </span>
-      <span>Deep research</span>
+      <span>{title}</span>
       <HugeiconsIcon
         icon={ChevronDownStandardIcon}
         strokeWidth={1.5}
@@ -320,10 +327,14 @@ export function DeepResearchComposerButton({
 export function DeepResearchWebsiteAccessDialog({
   open,
   onOpenChange,
+  projectResearch = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  projectResearch?: boolean;
 }) {
+  const projectWebEnabled = useChatRuntimeStore((state) => state.researchProjectWebEnabled);
+  const setProjectWebEnabled = useChatRuntimeStore((state) => state.setResearchProjectWebEnabled);
   const policy = useChatRuntimeStore((state) => state.researchWebsitePolicy);
   const setPolicy = useChatRuntimeStore(
     (state) => state.setResearchWebsitePolicy,
@@ -349,6 +360,9 @@ export function DeepResearchWebsiteAccessDialog({
           setModelTimeoutSeconds={setModelTimeoutSeconds}
           mcpSources={mcpSources}
           setMcpSources={setMcpSources}
+          projectResearch={projectResearch}
+          projectWebEnabled={projectWebEnabled}
+          setProjectWebEnabled={setProjectWebEnabled}
           onClose={() => onOpenChange(false)}
         />
       ) : null}
@@ -363,6 +377,9 @@ function DeepResearchWebsiteAccessContent({
   setModelTimeoutSeconds,
   mcpSources,
   setMcpSources,
+  projectResearch,
+  projectWebEnabled,
+  setProjectWebEnabled,
   onClose,
 }: {
   policy: ResearchWebsitePolicy;
@@ -371,9 +388,13 @@ function DeepResearchWebsiteAccessContent({
   setModelTimeoutSeconds: (seconds: number) => void;
   mcpSources: ResearchMcpSource[];
   setMcpSources: (sources: ResearchMcpSource[]) => void;
+  projectResearch: boolean;
+  projectWebEnabled: boolean;
+  setProjectWebEnabled: (enabled: boolean) => void;
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState<ResearchWebsitePolicy>(policy);
+  const [webDraft, setWebDraft] = useState(projectWebEnabled);
   const [mcpDraft, setMcpDraft] = useState<ResearchMcpSource[]>(mcpSources);
   const [unlimited, setUnlimited] = useState(modelTimeoutSeconds === 0);
   const [timeoutMinutes, setTimeoutMinutes] = useState(
@@ -391,14 +412,26 @@ function DeepResearchWebsiteAccessContent({
       <DialogHeader>
         <div className="flex items-center gap-2">
           <HugeiconsIcon icon={Telescope02Icon} strokeWidth={1.75} className="size-5 text-primary" />
-          <DialogTitle>Deep research</DialogTitle>
+          <DialogTitle>{projectResearch ? "Source analysis" : "Deep research"}</DialogTitle>
         </div>
         <DialogDescription>
-          Control website access and model request time for the next Deep
-          Research run.
+          {projectResearch
+            ? "Choose whether to research retained sources alone or corroborate them using the web."
+            : "Control website access and model request time for the next Deep Research run."}
         </DialogDescription>
       </DialogHeader>
       <div className="space-y-6">
+        {projectResearch ? (
+          <label className="flex cursor-pointer items-start justify-between gap-4 text-sm">
+            <span>
+              <span className="block font-medium">Include web research</span>
+              <span className="mt-1 block text-xs text-muted-foreground">
+                Start with retained project sources, then use approved public queries to find additional evidence. New sources are kept only if you choose to import them.
+              </span>
+            </span>
+            <Switch checked={webDraft} onCheckedChange={setWebDraft} aria-label="Include web research" />
+          </label>
+        ) : null}
         <div className="space-y-2.5">
           <div className="flex items-start justify-between gap-6">
             <div>
@@ -456,7 +489,7 @@ function DeepResearchWebsiteAccessContent({
           values={draft.blockedDomains}
           onChange={(blockedDomains) => setDraft({ ...draft, blockedDomains })}
         />
-        <McpSourceList values={mcpDraft} onChange={setMcpDraft} />
+        {!projectResearch ? <McpSourceList values={mcpDraft} onChange={setMcpDraft} /> : null}
       </div>
       <DialogFooter>
         <Button variant="ghost" onClick={onClose}>
@@ -465,6 +498,7 @@ function DeepResearchWebsiteAccessContent({
         <Button
           onClick={() => {
             setPolicy(draft);
+            if (projectResearch) setProjectWebEnabled(webDraft);
             setMcpSources(mcpDraft);
             const minutes = Number(timeoutMinutes);
             // An untouched value stays unstored so it follows the default; typed values bypass max, so clamp.

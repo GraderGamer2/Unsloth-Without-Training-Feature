@@ -117,6 +117,7 @@ export interface CreateResearchRunInput {
   userMessageId: string;
   assistantMessageId?: string;
   depth?: ResearchDepth;
+  projectWebEnabled?: boolean;
   inferenceRequest: ResearchInferenceRequest;
   ragScope?: Record<string, unknown>;
   mcpSources?: ResearchMcpSource[];
@@ -145,6 +146,8 @@ export interface ResearchRun {
   config?: {
     model?: string;
     depth?: ResearchDepth;
+    projectGrounded?: boolean;
+    projectWebEnabled?: boolean;
     inferenceRequest?: Record<string, unknown>;
     ragScope?: Record<string, unknown> | null;
     budgets?: ResearchBudgets;

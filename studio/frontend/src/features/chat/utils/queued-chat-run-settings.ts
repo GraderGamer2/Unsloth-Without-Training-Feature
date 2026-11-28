@@ -28,6 +28,7 @@ const QUEUED_SETTING_KEYS = [
   "webFetchToolsEnabled",
   "deepResearchEnabled",
   "researchDepth",
+  "researchProjectWebEnabled",
   "researchWebsitePolicy",
   "researchMcpSources",
   "researchModelTimeoutSeconds",

@@ -211,6 +211,18 @@ def relevant_links(html, base, question, policy, limit=16):
     return [{"url": url, "title": label, "snippet": "Related link found in a fetched source."} for _, url, label in results[:limit]]
 
 
+def approved_project_web_query(query, plan, enabled, exhaustive, local_count, web_count):
+    """Network use is opt-in and limited to exact user-approved, redacted plan queries."""
+    if not enabled or (not exhaustive and local_count >= 2 and web_count > 0):
+        return None
+    if not any(query == step.get("query") for step in plan.get("steps", ())):
+        return None
+    try:
+        return _sanitize_public_query(query)
+    except ValueError:
+        return None
+
+
 def select_project_evidence(candidates, previous, limit):
     """Prefer source diversity without discarding the highest-ranked unique evidence."""
     if limit <= 0:
@@ -462,7 +474,7 @@ class DiscoveryFrontier:
         self.stop_reason = "Planned and discovered search paths exhausted"
         return None
 
-    def verify(self, candidates, policy, cancel, timeout):
+    def verify(self, candidates, policy, cancel, timeout, *, for_analysis=False):
         """Verify in bounded pairs, retaining actual acquisition status and content hashes."""
         from core.rag import config
         incoming = list(candidates)
@@ -484,7 +496,7 @@ class DiscoveryFrontier:
         )))
         deadline = time.monotonic() + max(5, timeout)
         verified = []
-        batch_limit = 10 if self.exhaustive else 6
+        batch_limit = (5 if self.exhaustive else 3) if for_analysis else (10 if self.exhaustive else 6)
         candidates = []
         while self.pending and len(candidates) < batch_limit and self.count + len(candidates) < self.limit and self.attempts + len(candidates) < self.limit * 3:
             item = self.pending.popleft()
@@ -524,12 +536,26 @@ class DiscoveryFrontier:
             if fmt in {"PNG", "JPG", "JPEG", "WEBP", "GIF", "TIF", "TIFF", "BMP", "SVG", "AVIF"} and not relevant_image(self.question, item["title"], item["url"]):
                 return {"filtered": True}
             content_hash = details.get("contentSha256") or sha
+            if for_analysis and fmt == "PDF" and not details.get("text"):
+                # Read a bounded preview with the existing serialized native parser.
+                # A scanned or encrypted PDF is not treated as extracted evidence.
+                try:
+                    from core.rag.parsers import parse_pdf_bytes
+                    pages, total = parse_pdf_bytes(payload, max_pages=4)
+                    extracted = "\n\n".join(page.text for page in pages if page.text.strip()).strip()
+                    if extracted:
+                        details["text"] = ("[PDF text preview, first " + str(len(pages)) +
+                                           " of " + str(total) + " pages]\n" + extracted)[:12000]
+                except (ValueError, OSError, RuntimeError, ImportError):
+                    pass
+            if cancel.is_set():
+                return None
             from core.research.temporary_sources import remember
             cached = remember(self.project_id, self.run_id, item["url"], filename, payload, details, policy)
             extracted = details.get("text") or ""
             return {**item, "verification": "verified" if extracted else "downloaded", "format": fmt,
                     "cached": cached, "sha256": sha, "contentSha256": content_hash,
-                    "snippet": extracted[:800] if extracted else item.get("snippet", ""),
+                    "snippet": extracted[:(2000 if for_analysis else 800)] if extracted else item.get("snippet", ""),
                     "finalUrl": details.get("finalUrl") or item["url"],
                     "links": relevant_links(details.get("html") or "", details.get("finalUrl") or item["url"],
                                             self.question, policy, 24 if self.exhaustive else 12),

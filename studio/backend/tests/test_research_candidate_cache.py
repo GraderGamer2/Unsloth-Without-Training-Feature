@@ -107,6 +107,16 @@ class DiscoveryCoverageTests(unittest.TestCase):
         chosen = self.discovery["select_project_evidence"](candidates, old, 3)
         self.assertEqual([item["chunkId"] for item in chosen], ["3", "5", "2"])
 
+    def test_project_web_queries_require_opt_in_and_approved_plan(self):
+        choose = self.discovery["approved_project_web_query"]
+        plan = {"steps": [{"query": "public evidence"}, {"query": "other topic"}]}
+        self.assertIsNone(choose("public evidence", plan, False, True, 0, 0))
+        self.assertIsNone(choose("private raw question", plan, True, True, 0, 0))
+        self.assertEqual(choose("public evidence", plan, True, False, 3, 0), "public evidence")
+        self.assertIsNone(choose("public evidence", plan, True, False, 3, 1))
+        self.assertEqual(choose("other topic", plan, True, False, 0, 1), "other topic")
+        self.assertEqual(choose("public evidence", plan, True, True, 3, 1), "public evidence")
+
     def test_openalex_rejects_disallowed_locations(self):
         providers = runpy.run_path(str(BACKEND / "core/research/academic_providers.py"))
         found = providers["_locations"]({"display_name": "Paper", "doi": "https://blocked.org/paper",

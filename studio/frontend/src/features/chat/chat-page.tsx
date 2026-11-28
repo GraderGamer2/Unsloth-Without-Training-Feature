@@ -706,11 +706,12 @@ const SingleContent = memo(function SingleContent({
   const openResearchRunId = useResearchRunStore((state) => state.openRunId);
   const closeResearchPanel = useResearchRunStore((state) => state.closePanel);
   useEffect(() => {
-    if (!activeThreadId || !openResearchRunId) return;
+    const visibleThreadId = threadId ?? activeThreadId;
+    if (!chatActive || !visibleThreadId || !openResearchRunId) return;
     const openRun =
       useResearchRunStore.getState().sessions[openResearchRunId]?.run;
-    if (openRun && openRun.threadId !== activeThreadId) closeResearchPanel();
-  }, [activeThreadId, openResearchRunId, closeResearchPanel]);
+    if (openRun && openRun.threadId !== visibleThreadId) closeResearchPanel();
+  }, [chatActive, threadId, activeThreadId, openResearchRunId, closeResearchPanel]);
   // A string, not the run: report deltas replace the run ~12x/s, and this owns the thread pane.
   const openResearchThreadId = useResearchRunStore((state) =>
     openResearchRunId
@@ -2120,6 +2121,14 @@ function ProjectLanding({
   const [pendingNewThreadId, setPendingNewThreadId] = useState<string | null>(
     null,
   );
+  const isMobile = useIsMobile();
+  const projectResearchRunId = useResearchRunStore((state) => {
+    const id = state.openRunId;
+    return active && pendingNewThreadId && id &&
+      state.sessions[id]?.run.threadId === pendingNewThreadId
+      ? id : null;
+  });
+  const closeProjectResearchPanel = useResearchRunStore((state) => state.closePanel);
   const [previews, setPreviews] = useState<
     Record<string, { snippet: string; date: string }>
   >({});
@@ -2428,8 +2437,29 @@ function ProjectLanding({
   return (
     <>
       {pendingNewThreadId ? (
-        <div className="flex min-h-0 min-w-0 flex-1 basis-0 flex-col overflow-hidden">
-          <Thread hideWelcome={true} targetThreadId={pendingNewThreadId} />
+        <div className="flex min-h-0 min-w-0 flex-1 basis-0 overflow-hidden">
+          <div className="flex min-h-0 min-w-0 flex-1 basis-0 flex-col overflow-hidden">
+            <Thread hideWelcome={true} targetThreadId={pendingNewThreadId} />
+          </div>
+          {projectResearchRunId && !isMobile ? (
+            <div className="h-full min-h-0 w-[42%] min-w-0 shrink-0 overflow-hidden border-l border-border/70">
+              <ResearchActivityPanel
+                key={projectResearchRunId}
+                runId={projectResearchRunId}
+                onClose={closeProjectResearchPanel}
+              />
+            </div>
+          ) : null}
+          {projectResearchRunId && isMobile ? (
+            <ResearchActivitySheet
+              key={projectResearchRunId}
+              runId={projectResearchRunId}
+              open={true}
+              onOpenChange={(open) => {
+                if (!open) closeProjectResearchPanel();
+              }}
+            />
+          ) : null}
         </div>
       ) : (
         <div
@@ -5173,7 +5203,8 @@ export function ChatPage({
                 floatable={view.mode === "single"}
               />
             ) : null}
-            {view.mode === "single" &&
+            {(view.mode === "single" ||
+              (view.mode === "project" && projectChatShownId === activeThreadId)) &&
             latestResearchRunId &&
             latestResearchRunStatus ? (
               <Tooltip>

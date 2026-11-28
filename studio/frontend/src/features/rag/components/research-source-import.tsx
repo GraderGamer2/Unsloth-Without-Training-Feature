@@ -32,6 +32,8 @@ export function ResearchSourceImport({ run, onDiscard }: { run: ResearchRun; onD
 
   const remaining = sources.filter(s => !queued.has(s.url));
   const count = remaining.filter(s => selected.has(s.url)).length;
+  const accessible = remaining.filter(s => s.verification !== "inaccessible");
+  const allAccessibleSelected = accessible.length > 0 && accessible.every(s => selected.has(s.url));
   async function importSelected() {
     if (!projectId || running.current || !count) return;
     running.current = true;
@@ -65,6 +67,10 @@ export function ResearchSourceImport({ run, onDiscard }: { run: ResearchRun; onD
               setQueued(prev => { const next = new Set(prev); next.delete(source.url); return next; });
               setErrors(prev => ({ ...prev, [source.url]: job.error || "Indexing did not complete. Retry this source." }));
             }
+          }).catch(error => {
+            if (!active.current) return;
+            setQueued(prev => { const next = new Set(prev); next.delete(source.url); return next; });
+            setErrors(prev => ({ ...prev, [source.url]: error instanceof Error ? error.message : String(error) }));
           });
         } catch (error) {
           if (active.current) setErrors(prev => ({ ...prev, [source.url]: error instanceof Error ? error.message : String(error) }));
@@ -89,9 +95,9 @@ export function ResearchSourceImport({ run, onDiscard }: { run: ResearchRun; onD
           Keep original accessible source content, not the AI report. Recently acquired originals are reused when still cached. Supported PDF, Office, OpenDocument, EPUB and text downloads retain their original bytes. HTML originals are retained where available; some web pages remain text snapshots. Images use loaded vision or local OCR when available and otherwise remain downloadable, not indexed. Added sources use the project's normal embedding and retrieval settings.
         </p>
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={remaining.length > 0 && count === remaining.length} disabled={busy || !remaining.length}
-            onChange={e => setSelected(e.target.checked ? new Set(remaining.map(s => s.url)) : new Set())} />
-          Select all discovered sources
+          <input type="checkbox" checked={allAccessibleSelected} disabled={busy || !accessible.length}
+            onChange={e => setSelected(e.target.checked ? new Set(accessible.map(s => s.url)) : new Set())} />
+          Select all accessible sources
         </label>
         <div className="max-h-80 space-y-2 overflow-y-auto">
           {sources.map(source => <label key={source.url} className="flex items-start gap-2 rounded-lg bg-muted/30 p-2">

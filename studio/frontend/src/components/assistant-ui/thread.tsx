@@ -6220,6 +6220,7 @@ const Composer: FC<{
         <PermissionModeComposerPill side={effectiveMenuSide} />
         {effectiveDeepResearchEnabled ? (
           <DeepResearchComposerButton
+            projectResearch={Boolean(projectScope)}
             onConfigure={() => setResearchWebsiteAccessOpen(true)}
           />
         ) : null}
@@ -6235,7 +6236,7 @@ const Composer: FC<{
         <SkillsComposerButton side={effectiveMenuSide} />
       </>
     ),
-    [effectiveMenuSide, effectiveDeepResearchEnabled, mcpEnabledForChat],
+    [effectiveMenuSide, effectiveDeepResearchEnabled, mcpEnabledForChat, projectScope],
   );
   const attachments = useMemo(
     () => (
@@ -6324,10 +6325,11 @@ const Composer: FC<{
     () => (
       <DeepResearchWebsiteAccessDialog
         open={researchWebsiteAccessOpen && effectiveDeepResearchEnabled}
+        projectResearch={Boolean(projectScope)}
         onOpenChange={setResearchWebsiteAccessOpen}
       />
     ),
-    [researchWebsiteAccessOpen, effectiveDeepResearchEnabled],
+    [researchWebsiteAccessOpen, effectiveDeepResearchEnabled, projectScope],
   );
   const skillsDialog = useMemo(
     () => (
@@ -7121,7 +7123,7 @@ const ComposerToolsMenu: FC<{
   const mcpDisabled = modelLoaded && !supportsTools;
   const researchDisabled =
     !researchAvailable ||
-    (modelLoaded && !externalSelection && !supportsTools) ||
+    (modelLoaded && !projectResearch && !externalSelection && !supportsTools) ||
     (Boolean(externalSelection) &&
       providerModelSupportsStudioTools(
         selectedExternalProvider?.providerType,

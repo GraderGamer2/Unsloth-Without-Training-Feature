@@ -4755,6 +4755,7 @@ export function createOpenAIStreamAdapter(
       // Resolve an explicitly selected research mode against the saved project,
       // rather than using whichever project is on screen after navigation.
       const researchDepthAtSend = runtime.researchDepth;
+      const projectWebEnabledAtSend = runtime.researchProjectWebEnabled;
       const projectIdForResearch = runtime.deepResearchEnabled
         ? await resolveProjectId(resolvedThreadId, readThreadRecord, {
             rethrowReadFailure: true,
@@ -5021,6 +5022,7 @@ export function createOpenAIStreamAdapter(
             userMessageId: userMessage.id,
             assistantMessageId: unstable_assistantMessageId,
             depth: researchDepthAtSend,
+            ...(projectIdForResearch && projectWebEnabledAtSend ? { projectWebEnabled: true } : {}),
             inferenceRequest,
             // omit empty fields: old backends reject unknown fields with 422.
             ...(researchQuestion ? { question: researchQuestion } : {}),
@@ -5462,7 +5464,7 @@ export function createOpenAIStreamAdapter(
         // a tool suggestion. Use the saved question and project-scoped runner.
         if (browserTemporary) throw new Error("Project research requires a saved chat.");
         if (ragProjectId !== projectIdForResearch) throw new Error("The project changed while preparing research. Please retry.");
-        if (!projectRagEnabled) throw new Error("Add indexed sources to the project before researching them.");
+        if (!projectRagEnabled && !projectWebEnabledAtSend) throw new Error("Add indexed sources to the project or enable web access before researching.");
         try {
           yield* startDeepResearch("", abortSignal);
         } finally {

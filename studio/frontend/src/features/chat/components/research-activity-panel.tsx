@@ -569,7 +569,7 @@ function PlanReview({ runId }: { runId: string }): ReactElement | null {
     if (target < 0 || target >= draft.steps.length) return;
     const steps = [...draft.steps];
     [steps[index], steps[target]] = [steps[target], steps[index]];
-    const keys = [...stepKeys];
+    const keys = draft.steps.map((_, index) => stepKeys[index] ?? `${stepKeyPrefix}-${index}`);
     [keys[index], keys[target]] = [keys[target], keys[index]];
     setStepKeys(keys);
     setDraft(runId, { ...draft, steps });
@@ -598,8 +598,11 @@ function PlanReview({ runId }: { runId: string }): ReactElement | null {
           <DialogHeader className="border-b border-border/70 px-7 pb-4 pt-6 pr-16">
             <DialogTitle>Review the research plan</DialogTitle>
             <DialogDescription className="max-w-2xl leading-relaxed">
-              Research starts only after your approval. Check the scope and
-              search approach before continuing.
+              {run.config?.projectGrounded
+                ? run.config.projectWebEnabled
+                  ? "Research starts after approval. The listed queries may be sent to web search providers. Review and remove any private details before starting. Retained document passages are not used to generate external queries."
+                  : "Research starts after approval and searches only the retained project documents."
+                : "Research starts only after your approval. Check the scope and search approach before continuing."}
             </DialogDescription>
           </DialogHeader>
           <div className="min-h-0 overflow-y-scroll px-7 py-5 [scrollbar-gutter:stable]">
@@ -657,9 +660,9 @@ function PlanReview({ runId }: { runId: string }): ReactElement | null {
                         size="icon-xs"
                         disabled={draft.steps.length === 1}
                         onClick={() => {
-                          setStepKeys((keys) => keys.filter(
-                            (_, stepIndex) => stepIndex !== index,
-                          ));
+                          setStepKeys((keys) => draft.steps
+                            .map((_, stepIndex) => keys[stepIndex] ?? `${stepKeyPrefix}-${stepIndex}`)
+                            .filter((_, stepIndex) => stepIndex !== index));
                           setDraft(runId, {
                             ...draft,
                             steps: draft.steps.filter(
@@ -702,8 +705,8 @@ function PlanReview({ runId }: { runId: string }): ReactElement | null {
                   disabled={draft.steps.length >= (run?.config?.budgets?.maxSteps ?? 30)}
                   onClick={() => {
                     setStepKeys((keys) => [
-                      ...keys,
-                      `${stepKeyPrefix}-${keys.length}-${Math.random().toString(36).slice(2)}`,
+                      ...draft.steps.map((_, index) => keys[index] ?? `${stepKeyPrefix}-${index}`),
+                      `${stepKeyPrefix}-${draft.steps.length}-${Math.random().toString(36).slice(2)}`,
                     ]);
                     setDraft(runId, {
                       ...draft,
@@ -906,7 +909,9 @@ export function ResearchActivityPanel({
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <h2 className="font-heading text-ui-15 font-medium">
-                Deep research
+                {run.config?.projectGrounded
+                  ? (run.config.depth === "exhaustive" ? "Exhaustive source analysis" : "Deep source analysis")
+                  : "Deep research"}
               </h2>
               <span
                 className={cn(
@@ -923,7 +928,12 @@ export function ResearchActivityPanel({
             <p className="mt-0.5 line-clamp-2 break-words text-xs text-muted-foreground">
               {run.plan?.title ?? "Investigating your question"}
             </p>
-            {websiteLimitLabel ? (
+            {run.config?.projectGrounded ? (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {run.config.projectWebEnabled ? "Retained sources + approved web searches" : "Retained sources only"}
+              </p>
+            ) : null}
+            {websiteLimitLabel && (!run.config?.projectGrounded || run.config.projectWebEnabled) ? (
               <p
                 className="mt-1 flex items-center gap-1 text-ui-10p5 font-medium text-foreground/75"
                 title={websiteLimitTitle}

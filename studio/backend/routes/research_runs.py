@@ -89,6 +89,7 @@ class CreateResearchRun(BaseModel):
     instructions: str | None = Field(default = None, max_length = 32_000)
     question: str | None = Field(default = None, max_length = 2000)
     depth: Literal["deep", "exhaustive"] = "deep"
+    projectWebEnabled: bool = False
     # The owner's "stop when I close the tab": cancel the run once no tab has followed it for a
     # while (state/unattended_runs.py). Stored in the config, so a retry and a restart keep it.
     stopWhenUnattended: bool = False
@@ -554,6 +555,7 @@ def create_research_run(
         if get_chat_project(project_id) is None:
             raise HTTPException(status_code=404, detail="Project not found")
         config["projectGrounded"] = True
+        config["projectWebEnabled"] = payload.projectWebEnabled
         config["ragScope"] = {
             "project_id": project_id,
             "mode": "hybrid",

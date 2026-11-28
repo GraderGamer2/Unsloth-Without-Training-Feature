@@ -195,6 +195,7 @@ export function ResearchMessage(): ReactElement | null {
                     : liveDetail}
           </p>
           <Button
+            type="button"
             size="sm"
             variant={needsApproval ? "dark" : "outline"}
             className="mt-3"
