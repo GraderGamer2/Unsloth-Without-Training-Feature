@@ -85,6 +85,10 @@ def _raw_html_challenge_reason(html):
     ) or (
         re.search(r"<title\b[^>]*>\s*client challenge\s*</title\s*>", head)
         and re.search(r"/_fs-ch-[a-z0-9_-]+/", head)
+    ) or (
+        re.search(r'<form\b[^>]*\saction\s*=\s*["\']/errors_page/validatecaptcha["\']', head)
+        and re.search(r'<input\b[^>]*\sname\s*=\s*["\']amzn-r["\']', head)
+        and "continue shopping" in head
     ):
         return "The website returned a browser verification page, not the requested content."
     return None

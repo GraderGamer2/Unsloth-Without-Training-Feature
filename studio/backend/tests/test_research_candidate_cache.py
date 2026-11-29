@@ -120,6 +120,20 @@ class DiscoveryCoverageTests(unittest.TestCase):
         self.assertEqual(choose("other topic", plan, True, False, 0, 1), "other topic")
         self.assertEqual(choose("public evidence", plan, True, True, 3, 1), "public evidence")
 
+    def test_evidence_prefers_comparable_passages_from_independent_hosts(self):
+        from core.rag.source_quality import select_evidence
+
+        candidates = [
+            {"chunkId": "a", "documentId": "1", "text": "Evidence about airflow",
+             "sourceUrl": "https://www.example.org/first"},
+            {"chunkId": "b", "documentId": "2", "text": "Another article about airflow",
+             "sourceUrl": "https://example.org/second"},
+            {"chunkId": "c", "documentId": "3", "text": "Independent measurements",
+             "sourceUrl": "https://other.example/testing"},
+        ]
+        selected = select_evidence(candidates, [], 2, "How is airflow measured?")
+        self.assertEqual([item["chunkId"] for item in selected], ["a", "c"])
+
     def test_openalex_rejects_disallowed_locations(self):
         providers = runpy.run_path(str(BACKEND / "core/research/academic_providers.py"))
         found = providers["_locations"]({"display_name": "Paper", "doi": "https://blocked.org/paper",
@@ -208,6 +222,13 @@ class ChallengePageTests(unittest.TestCase):
         self.assertTrue(check('<title>Client Challenge</title><script src="/_fs-ch-123abc/script.js"></script>'))
         self.assertIsNone(check('<title>Client challenge in business</title><p>Research about Anubis and browser verification.</p>'))
         self.assertIsNone(check('<title>Research on Anubis</title><p>anubis_challenge</p>'))
+        form = (
+            '<form method="get" action="/errors_page/validateCaptcha">'
+            '<input type="hidden" name="amzn"><input type="hidden" name="amzn-r">'
+            '<button>Continue shopping</button></form>'
+        )
+        self.assertTrue(check('<title>Amazon.com</title>' + form))
+        self.assertIsNone(check('<article>Click Continue shopping to visit the store.</article>'))
 
 
 if __name__ == "__main__":

@@ -225,10 +225,11 @@ def _parse_json_object(text: str) -> dict:
 
 def _validate_plan(value: dict, max_steps: int) -> dict:
     raw_steps = value.get("steps")
-    if not isinstance(raw_steps, list) or not raw_steps:
+    if max_steps <= 0 or not isinstance(raw_steps, list) or not raw_steps:
         raise ValueError("Planner returned no steps")
     steps = []
-    for raw in raw_steps[:max_steps]:
+    seen_queries: set[str] = set()
+    for raw in raw_steps:
         if not isinstance(raw, dict):
             continue
         title = str(raw.get("title") or "").strip()[:200]
@@ -238,20 +239,37 @@ def _validate_plan(value: dict, max_steps: int) -> dict:
                 query = _sanitize_public_query(raw_query)
             except ValueError:
                 continue
+            if query in seen_queries:
+                continue
+            seen_queries.add(query)
             steps.append({"title": title, "query": query})
+            if len(steps) >= max_steps:
+                break
     if not steps:
         raise ValueError("Planner returned no valid steps")
     return {"title": str(value.get("title") or "Research plan").strip()[:200], "steps": steps}
 
 
+def _plan_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Keep completed steps a model writes under repeated keys in one plan object."""
+    fields: dict[str, Any] = {}
+    for key, value in pairs:
+        prior = fields.get(key)
+        if key == "steps" and isinstance(prior, list) and isinstance(value, list):
+            prior.extend(value)
+        else:
+            fields[key] = value
+    return fields
+
+
 def _parse_and_validate_plan(response: str, reasoning: str, max_steps: int) -> dict:
     last_error: Exception | None = None
     last_decode_start: int | None = None
+    decoder = json.JSONDecoder(object_pairs_hook = _plan_fields)
     for candidate in (response, reasoning):
         if not candidate.strip():
             continue
         last_valid_plan = None
-        decoder = json.JSONDecoder()
         for match in re.finditer(r"\{", candidate):
             try:
                 value, _end = decoder.raw_decode(candidate, match.start())

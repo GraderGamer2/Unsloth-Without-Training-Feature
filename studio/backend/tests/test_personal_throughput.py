@@ -16,7 +16,7 @@ class ThroughputTests(unittest.TestCase):
             raise ValueError("invalid object")
 
         ns = source_defs("core/research/parsing.py",
-                         {"_parse_and_validate_action", "_parse_and_validate_plan"},
+                         {"_parse_and_validate_action", "_parse_and_validate_plan", "_plan_fields"},
                          globals_=dict(Any=Any, json=json, re=re,
                                        _validate_agent_action=validate, _validate_plan=validate))
 

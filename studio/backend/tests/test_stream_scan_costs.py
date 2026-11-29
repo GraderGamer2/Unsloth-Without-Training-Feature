@@ -91,6 +91,10 @@ def test_held_tail_matches_the_unbounded_walk():
         assert llama_cpp._held_rehearsal_tail_len(text, tools) == _gguf_hold_reference(
             text, tools
         ), (text, tools)
+        index = llama_cpp._index_rehearsal_tails(tools)
+        assert llama_cpp._held_rehearsal_tail_len(
+            text, tools, index = index
+        ) == _gguf_hold_reference(text, tools), (text, tools)
         for unrestricted in (False, True):
             got = safetensors_agentic._held_rehearsal_tail_len(
                 text, tools, unrestricted = unrestricted

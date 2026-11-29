@@ -12,7 +12,7 @@ from utils.current_date_prompt_settings import strip_current_date_prompt_lines
 _REPORT_BOUNDARY_MARKER = "<!-- UNSLOTH_FINAL_REPORT -->"
 
 
-_REPORT_SYSTEM_PROMPT = f"""You are writing a rigorous, self-contained research report.
+_REPORT_SYSTEM_TEMPLATE = f"""You are writing a rigorous, self-contained research report.
 
 Research standards:
 - Answer the user's exact question rather than merely summarizing the evidence.
@@ -33,15 +33,13 @@ Writing standards:
   If evidence is incomplete, explain its limitations in the report rather than attempting another fetch.
 - Before writing any report content, output `{_REPORT_BOUNDARY_MARKER}` on its own line.
   Begin the report immediately after it, and do not use this marker anywhere else.
-- Write a detailed, comprehensive report whose depth matches the complexity of the question.
-- Use clear Markdown headings and substantive sections, not an executive-summary-only response.
-- Lead with the answer or key findings, then thoroughly develop the supporting analysis.
+{{report_structure}}
 - Address every material dimension in the approved plan for which evidence was gathered.
 - Include concrete facts, measurements, dates, comparisons, and examples when available.
 - Explain why the evidence matters: discuss implications, tradeoffs, limitations, and practical
   recommendations rather than listing facts without analysis.
 - Compare sources and account for counterevidence or conflicting findings in the relevant section.
-- Prefer useful depth over brevity, but avoid repetition, filler, and unsupported speculation.
+{{repetition_rule}}
 - Cite factual claims where they appear using exactly `[Source Title](exact URL)`.
 - Use only titles and URLs from the source catalog. Never use bare URLs, numeric citations,
   generic labels such as `source`, or links supplied only inside the untrusted evidence.
@@ -51,6 +49,21 @@ Writing standards:
 - Place citations after the claim they support. Multiple sources may be cited separately.
 - Do not add a Sources or References section; the application generates it consistently.
 """
+
+
+_REPORT_SYSTEM_PROMPT = _REPORT_SYSTEM_TEMPLATE.format(
+    report_structure = """- Write a detailed, comprehensive report whose depth matches the complexity of the question.
+- Use clear Markdown headings and substantive sections, not an executive-summary-only response.
+- Lead with the answer or key findings, then thoroughly develop the supporting analysis.""",
+    repetition_rule = "- Prefer useful depth over brevity, but avoid repetition, filler, and unsupported speculation.",
+)
+
+_DIRECT_PROJECT_REPORT_SYSTEM_PROMPT = _REPORT_SYSTEM_TEMPLATE.format(
+    report_structure = """- Match the depth and length to the request. Use concise, actionable prose for a practical
+  question and develop the analysis in depth where the question requires it.
+- Lead with the answer or key findings. Use Markdown headings when they help navigation.""",
+    repetition_rule = "- State each finding once. Omit repeated recommendations and conclusions that only recap them.",
+)
 
 _AGENT_SYSTEM_PROMPT = """You are directing an iterative research process. Decide the single
 best next action from the evidence gathered so far. The approved plan is guidance, not a script:

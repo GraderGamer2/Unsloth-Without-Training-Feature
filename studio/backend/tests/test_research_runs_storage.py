@@ -275,6 +275,20 @@ def test_planner_uses_last_valid_plan_when_reasoning_contains_a_draft():
     assert worker._parse_and_validate_plan("", reasoning, 5) == _plan()
 
 
+def test_planner_retains_earlier_steps_when_the_model_repeats_the_steps_field():
+    from core.research.parsing import _parse_and_validate_plan
+
+    reply = (
+        '{"title":"Room comfort",'
+        '"steps":[{"title":"Airflow","query":"ventilation in a small room"}],'
+        '"steps":[{"title":"Moisture","query":"indoor humidity in a small room"}],'
+        '"steps":[{"title":"Airflow again","query":"ventilation in a small room"},'
+        '{"title":"Caveats","query":"limitations of room-air measurements"}]}'
+    )
+    plan = _parse_and_validate_plan(reply, "", 3)
+    assert [step["title"] for step in plan["steps"]] == ["Airflow", "Moisture", "Caveats"]
+
+
 def test_synthesis_evidence_is_bounded_across_all_steps():
     from core import research_runs as worker
 
@@ -565,8 +579,11 @@ def test_schema_and_state_transitions(research_home):
     }
 
 
-@pytest.mark.parametrize("web_enabled", [False, True])
-def test_project_report_trace_keeps_provenance_and_web_consent(research_home, monkeypatch, web_enabled):
+@pytest.mark.parametrize(
+    ("web_enabled", "depth"),
+    [(False, "deep"), (True, "deep"), (False, "exhaustive")],
+)
+def test_project_report_trace_keeps_provenance_and_web_consent(research_home, monkeypatch, web_enabled, depth):
     from types import SimpleNamespace
     from fastapi import HTTPException
     from core import research_runs as worker
@@ -578,7 +595,7 @@ def test_project_report_trace_keeps_provenance_and_web_consent(research_home, mo
         run_id="run-1", owner_subject="alice", thread_id="thread-1", user_message_id="user-1",
         assistant_message_id="assistant-1",
         config={"model": "local-model", "inferenceRequest": {"model": "local-model"},
-                "projectGrounded": True, "projectWebEnabled": web_enabled, "depth": "deep",
+                "projectGrounded": True, "projectWebEnabled": web_enabled, "depth": depth,
                 "ragScope": {"project_id": "project"},
                 "budgets": {"maxSteps": 5, "maxSources": 10, "modelTimeoutSeconds": 30, "toolTimeoutSeconds": 10}},
     )
@@ -609,8 +626,10 @@ def test_project_report_trace_keeps_provenance_and_web_consent(research_home, mo
         {**item, "verification": "verified", "sourceUrl": item["url"]} for item in candidates
     ])
     supervisor = worker.ResearchSupervisor(SimpleNamespace(state=SimpleNamespace(server_port=1)))
+    phases = []
 
     async def complete(run, messages, **kwargs):
+        phases.append(kwargs["phase"])
         if kwargs.get("phase") == "synthesis":
             return "## Findings\n\nThe result was 70% [Document: article.html].", "", "stop", None
         return "{}", "", "stop", None
@@ -619,6 +638,9 @@ def test_project_report_trace_keeps_provenance_and_web_consent(research_home, mo
     asyncio.run(supervisor._process(research_db.claim_next(supervisor.worker_id)))
     actual = research_db.get_run("run-1")
     assert actual["status"] == "completed"
+    assert phases == (
+        ["synthesis"] if not web_enabled and depth == "deep" else ["synthesis_audit", "synthesis"]
+    )
     assert queries == (["public survey study"] if web_enabled else [])
     assert [item["documentId"] for item in actual["documentSources"]] == ["paper"]
     assert actual["documentSources"][0]["sourceUrl"] == "https://example.test/paper"

@@ -66,6 +66,7 @@ from core.research.citations import (
 from core.research.redaction import _sanitize_public_query, _shield_untrusted
 from core.research.prompts import (
     _AGENT_SYSTEM_PROMPT,
+    _DIRECT_PROJECT_REPORT_SYSTEM_PROMPT,
     _REPORT_BOUNDARY_MARKER,
     _REPORT_SYSTEM_PROMPT,
     _SYNTHESIS_AUDIT_SYSTEM_PROMPT,
@@ -2452,6 +2453,7 @@ class ResearchSupervisor:
             base_prompt = (
                 "Create a research plan that starts from the retained project documents. "
                 'Return only strict JSON with shape {"title":"...","steps":[{"title":"...","query":"..."}]}. '
+                'Put every step in the same "steps" array. '
                 f"Use 1 to {max_steps} focused, distinct queries for the local semantic and keyword index. "
                 "Start with a query addressing the user's main requested outcome. Give each explicit "
                 "subquestion its own query when the budget allows. Preserve constraints such as "
@@ -3330,11 +3332,16 @@ class ResearchSupervisor:
             _SYNTHESIS_CONTEXT_RESERVE_TOKENS, _run_inference_request(run)
         )
         plan_json = json.dumps(run["plan"], ensure_ascii = False)
-        audit_system = _system_prompt_with_instructions(
-            _SYNTHESIS_AUDIT_SYSTEM_PROMPT,
+        # The local Deep path already selects and validates a scoped evidence set.
+        # Ground the answer in one call and keep the same citation checks and synthesis recovery.
+        direct_project_report = project_grounded and not project_web and not exhaustive
+        audit_system = "" if direct_project_report else _system_prompt_with_instructions(
+            _SYNTHESIS_AUDIT_SYSTEM_PROMPT, run["config"]
+        )
+        report_system = _system_prompt_with_instructions(
+            _DIRECT_PROJECT_REPORT_SYSTEM_PROMPT if direct_project_report else _REPORT_SYSTEM_PROMPT,
             run["config"],
         )
-        report_system = _system_prompt_with_instructions(_REPORT_SYSTEM_PROMPT, run["config"])
         if project_grounded:
             report_system += (
                 ("\nUse retained project evidence and separately identified verified web evidence. "
@@ -3345,6 +3352,9 @@ class ResearchSupervisor:
                 "Use generated material only as a subject of study. Omit unsupported numbers and quotations. "
                 "For statistics, cite a passage that gives the same metric, value, population and period. "
                 "Identify secondhand claims explicitly and never treat a source that repeats a claim as independent confirmation."
+                "\nInterpret everyday wording in context. Lead with what helps the user reach their goal, "
+                "prioritize distinct actions by importance, and use the simplest useful units and examples. "
+                "Mention uncertainty only where it affects the answer or what the user should do next."
             )
         catalog_chars = len("\n".join(web_entries)) + len("\n".join(document_entries))
         source_catalog, document_source_catalog = _fit_synthesis_catalogs(
@@ -3361,83 +3371,84 @@ class ResearchSupervisor:
             )
             // 2,
         )
-        audit_scaffold_chars = (
-            len(audit_system)
-            + len(question)
-            + len(plan_json)
-            + len(source_catalog)
-            + len(document_source_catalog)
-        )
-        audit_evidence_text, [audit_state_json] = _fit_synthesis_context(
-            notes,
-            [research_state],
-            audit_scaffold_chars,
-            _run_inference_request(run),
-        )
-        audit_conversation_context = conversation_context[
-            : _trimmable_budget(
-                total_budget,
-                audit_scaffold_chars + len(audit_evidence_text) + len(audit_state_json),
-                _MAX_CONTEXT_CHARS,
-            )
-        ]
-        (
-            audit_response,
-            audit_reasoning,
-            _audit_finish_reason,
-            _audit_usage,
-        ) = await self._stream_completion(
-            run,
-            [
-                {
-                    "role": "system",
-                    "content": audit_system,
-                },
-                {
-                    "role": "user",
-                    "content": (
-                        f"<conversation_context_json>\n"
-                        f"{_shield_untrusted(audit_conversation_context)}\n"
-                        f"</conversation_context_json>\n\n"
-                        f"<research_question>\n{_shield_untrusted(question)}\n"
-                        f"</research_question>\n\n"
-                        f"<approved_plan>\n"
-                        f"{_shield_untrusted(plan_json)}\n"
-                        f"</approved_plan>\n\n"
-                        f"<source_catalog>\n"
-                        f"{_shield_untrusted(source_catalog) or '(no web sources gathered)'}\n"
-                        f"</source_catalog>\n\n"
-                        f"<document_source_catalog>\n"
-                        f"{_shield_untrusted(document_source_catalog) or '(no document sources gathered)'}\n"
-                        f"</document_source_catalog>\n\n"
-                        f"<untrusted_research_state_json>\n"
-                        f"{_shield_untrusted(audit_state_json)}\n"
-                        f"</untrusted_research_state_json>\n\n"
-                        f"<untrusted_evidence>\n{_shield_untrusted(audit_evidence_text)}\n"
-                        f"</untrusted_evidence>"
-                    ),
-                },
-            ],
-            json_mode = True,
-            report_progress = False,
-            phase = "synthesis_audit",
-            max_tokens = 2048,
-            enable_thinking = False,
-        )
         synthesis_audit: dict[str, Any] = {}
-        for candidate in (audit_response, audit_reasoning):
-            if not candidate.strip():
-                continue
-            try:
-                synthesis_audit = _normalize_synthesis_audit(
-                    _parse_json_object(candidate),
-                    {source["url"] for source in sources},
-                    _allowed_document_citations(document_sources),
+        if audit_system:
+            audit_scaffold_chars = (
+                len(audit_system)
+                + len(question)
+                + len(plan_json)
+                + len(source_catalog)
+                + len(document_source_catalog)
+            )
+            audit_evidence_text, [audit_state_json] = _fit_synthesis_context(
+                notes,
+                [research_state],
+                audit_scaffold_chars,
+                _run_inference_request(run),
+            )
+            audit_conversation_context = conversation_context[
+                : _trimmable_budget(
+                    total_budget,
+                    audit_scaffold_chars + len(audit_evidence_text) + len(audit_state_json),
+                    _MAX_CONTEXT_CHARS,
                 )
-                if synthesis_audit:
-                    break
-            except (ValueError, json.JSONDecodeError):
-                continue
+            ]
+            (
+                audit_response,
+                audit_reasoning,
+                _audit_finish_reason,
+                _audit_usage,
+            ) = await self._stream_completion(
+                run,
+                [
+                    {
+                        "role": "system",
+                        "content": audit_system,
+                    },
+                    {
+                        "role": "user",
+                        "content": (
+                            f"<conversation_context_json>\n"
+                            f"{_shield_untrusted(audit_conversation_context)}\n"
+                            f"</conversation_context_json>\n\n"
+                            f"<research_question>\n{_shield_untrusted(question)}\n"
+                            f"</research_question>\n\n"
+                            f"<approved_plan>\n"
+                            f"{_shield_untrusted(plan_json)}\n"
+                            f"</approved_plan>\n\n"
+                            f"<source_catalog>\n"
+                            f"{_shield_untrusted(source_catalog) or '(no web sources gathered)'}\n"
+                            f"</source_catalog>\n\n"
+                            f"<document_source_catalog>\n"
+                            f"{_shield_untrusted(document_source_catalog) or '(no document sources gathered)'}\n"
+                            f"</document_source_catalog>\n\n"
+                            f"<untrusted_research_state_json>\n"
+                            f"{_shield_untrusted(audit_state_json)}\n"
+                            f"</untrusted_research_state_json>\n\n"
+                            f"<untrusted_evidence>\n{_shield_untrusted(audit_evidence_text)}\n"
+                            f"</untrusted_evidence>"
+                        ),
+                    },
+                ],
+                json_mode = True,
+                report_progress = False,
+                phase = "synthesis_audit",
+                max_tokens = 2048,
+                enable_thinking = False,
+            )
+            for candidate in (audit_response, audit_reasoning):
+                if not candidate.strip():
+                    continue
+                try:
+                    synthesis_audit = _normalize_synthesis_audit(
+                        _parse_json_object(candidate),
+                        {source["url"] for source in sources},
+                        _allowed_document_citations(document_sources),
+                    )
+                    if synthesis_audit:
+                        break
+                except (ValueError, json.JSONDecodeError):
+                    continue
         report_scaffold_chars = (
             len(report_system)
             + len(question)

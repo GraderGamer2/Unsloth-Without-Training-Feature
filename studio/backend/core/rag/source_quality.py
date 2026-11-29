@@ -213,11 +213,22 @@ def _passage_signature(text):
     return normalized, shingles
 
 
+def _evidence_host(source) -> str:
+    url = source.get("finalUrl") or source.get("sourceUrl") or source.get("canonicalUrl")
+    if not isinstance(url, str):
+        return ""
+    try:
+        return (urlsplit(url).hostname or "").removeprefix("www.")
+    except ValueError:
+        return ""
+
+
 def select_evidence(candidates, previous, limit, question="", *, exclude_generated=False, stats=None):
     """Keep ranked evidence, favour comparable independent passages and skip near copies."""
     used = {item.get("chunkId") for item in previous}
     signatures = [_passage_signature(str(item.get("snippet") or item.get("text") or "")) for item in previous]
     counts = Counter(item.get("documentId") or item.get("filename") for item in previous)
+    hosts = Counter(host for item in previous if (host := _evidence_host(item)))
     ranked = []
     generated = set()
     for index, item in enumerate(candidates):
@@ -225,16 +236,16 @@ def select_evidence(candidates, previous, limit, question="", *, exclude_generat
         if exclude_generated and priority == 2:
             generated.add(item.get("documentId") or item.get("filename"))
         else:
-            ranked.append((index + 8 * priority, index, item))
+            document = item.get("documentId") or item.get("filename")
+            ranked.append((index + 8 * priority, index, document, _evidence_host(item), item))
     ranked.sort(key=lambda entry: entry[:2])
     out = []
     duplicates = 0
     while ranked and len(out) < limit:
         index = min(range(len(ranked)), key=lambda i: (
-            ranked[i][0] + 4 * counts[ranked[i][2].get("documentId") or ranked[i][2].get("filename")], i,
+            ranked[i][0] + 4 * counts[ranked[i][2]] + 3 * hosts[ranked[i][3]], i,
         ))
-        _, _, item = ranked.pop(index)
-        document = item.get("documentId") or item.get("filename")
+        _, _, document, host, item = ranked.pop(index)
         key = item.get("chunkId")
         body, shingles = _passage_signature(str(item.get("text") or item.get("snippet") or ""))
         if not key or not body:
@@ -247,6 +258,8 @@ def select_evidence(candidates, previous, limit, question="", *, exclude_generat
         used.add(key)
         signatures.append((body, shingles))
         counts[document] += 1
+        if host:
+            hosts[host] += 1
         out.append(item)
     if stats is not None:
         stats["duplicatesSkipped"] = duplicates

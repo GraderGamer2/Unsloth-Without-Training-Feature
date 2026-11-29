@@ -40,6 +40,30 @@ ROUND_AFTER = "pack32(i8vec4(vals))"
 
 
 EXTRA_SPECS = (
+    (
+        "ggml-vulkan.cpp",
+        """            if (start + (int)pattern.size() <= graph->n_nodes) {
+                bool is_pattern = true;
+                for (size_t j = 0; j < pattern.size(); ++j) {
+                    if (graph->nodes[start + j]->op != pattern.begin()[j] || used[start + j]) {
+                        is_pattern = false;
+                    }
+                }
+                return is_pattern;
+            }
+            return false;""",
+        """            if (start + (int)pattern.size() > graph->n_nodes) {
+                return false;
+            }
+            for (size_t j = 0; j < pattern.size(); ++j) {
+                // A mismatch already rules out the whole fusion pattern.
+                if (graph->nodes[start + j]->op != pattern.begin()[j] || used[start + j]) {
+                    return false;
+                }
+            }
+            return true;""",
+        1,
+    ),
     ("vulkan-shaders/mul_mat_vec_q2_k.comp", "    calc_superblock(a_offset, b_offset, itid, v_im, ix, q_offset, y_offset, i0 + ix, num_blocks_per_row, first_row, num_rows, false);", "    // No partial blocks: avoid a workgroup-wide barrier and empty tail iteration.\n    if (nbr_par_th != 0) {\n        calc_superblock(a_offset, b_offset, itid, v_im, ix, q_offset, y_offset, i0 + ix, num_blocks_per_row, first_row, num_rows, false);\n    }", 1),
     ("vulkan-shaders/mul_mat_vec_q3_k.comp", "    calc_superblock(a_offset, b_offset, ix, itid8, v_im, v_im4, v_in, hm_m, q_offset, y_offset, s_shift, i0 + ix, num_blocks_per_row, first_row, num_rows, false);", "    // No partial blocks: avoid a workgroup-wide barrier and empty tail iteration.\n    if (nbr_par_th != 0) {\n        calc_superblock(a_offset, b_offset, ix, itid8, v_im, v_im4, v_in, hm_m, q_offset, y_offset, s_shift, i0 + ix, num_blocks_per_row, first_row, num_rows, false);\n    }", 1),
     ("vulkan-shaders/mul_mat_vec_q6_k.comp", "    calc_superblock(a_offset, b_offset, itid, ix, ql_offset, qh_offset, s_offset, y_offset, i0 + ix, num_blocks_per_row, first_row, num_rows, false);", "    // No partial blocks: avoid a workgroup-wide barrier and empty tail iteration.\n    if (nbr_par_th != 0) {\n        calc_superblock(a_offset, b_offset, itid, ix, ql_offset, qh_offset, s_offset, y_offset, i0 + ix, num_blocks_per_row, first_row, num_rows, false);\n    }", 1),

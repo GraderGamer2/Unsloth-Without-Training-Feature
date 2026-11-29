@@ -2692,25 +2692,32 @@ def _is_rehearsal_prefix(
     return False
 
 
-def _held_rehearsal_tail_len(text: str, active_tools: list[dict]) -> int:
+def _index_rehearsal_tails(active_tools: list[dict]) -> tuple[set[str], list[str], int]:
+    names = {name for name in _gguf_active_tool_names(active_tools) if isinstance(name, str)}
+    forms = sorted(f"{name}[ARGS]" for name in names if _markerless_promotable(name, None))
+    return names, forms, max(map(len, forms), default = 0)
+
+
+def _held_rehearsal_tail_len(
+    text: str,
+    active_tools: list[dict],
+    *,
+    index: tuple[set[str], list[str], int] | None = None,
+) -> int:
     """Holds a trailing bare tool name back while its [ARGS] may still arrive, including a bare-Gemma call:NAME{ prefix that the signal scan misses until its brace."""
-    names = _gguf_active_tool_names(active_tools)
+    names, forms, limit = _index_rehearsal_tails(active_tools) if index is None else index
     # A tail longer than every NAME[ARGS] cannot be a prefix, so the scan stops there (CJK has no spaces).
-    limit = max(
-        (len(name) for name in names if isinstance(name, str)),
-        default = 0,
-    ) + len("[ARGS]")
     i = len(text)
     stop = max(0, i - limit - 1)
     while i > stop and not text[i - 1].isspace():
         i -= 1
     tail = text[i:]
-    held = (
-        len(tail)
-        if tail and len(tail) <= limit and _is_rehearsal_prefix(tail, active_tools, _names = names)
-        else 0
-    )
-    return max(held, held_bare_gemma_tail_len(text, lambda: set(names)))
+    held = 0
+    if tail and len(tail) <= limit:
+        pos = bisect.bisect_left(forms, tail)
+        if pos < len(forms) and forms[pos].startswith(tail):
+            held = len(tail)
+    return max(held, held_bare_gemma_tail_len(text, lambda: names))
 
 
 def _should_suppress_forced_no_tool_output(text: str, previous: str = "") -> bool:
@@ -41248,7 +41255,8 @@ class LlamaCppBackend:
         _loadable_mcp = mcp_loadable_specs(tools)
         _loadable_mcp_names = set(_gguf_active_tool_names(_loadable_mcp))
         _detect_tools = list(tools or []) + _loadable_mcp
-        _enabled_names_gate = set(_gguf_active_tool_names(_detect_tools)) if tools else None
+        _rehearsal_tail_index = _index_rehearsal_tails(_detect_tools)
+        _enabled_names_gate = _rehearsal_tail_index[0] if tools else None
         # Detection must see the same names as the strip gate (ORIGINAL list, incl. a spent
         # one-shot), else its repeat is stripped but never drained and the turn ends blank.
 
@@ -42528,7 +42536,9 @@ class LlamaCppBackend:
                                         cumulative_display += token
                                         cleaned = _strip_tool_markup_streaming(cumulative_display)
                                         # Hold a trailing bare tool name (split rehearsal) until [ARGS] arrives; later prose or stream end releases it.
-                                        _hold = _held_rehearsal_tail_len(cleaned, _detect_tools)
+                                        _hold = _held_rehearsal_tail_len(
+                                            cleaned, _detect_tools, index = _rehearsal_tail_index
+                                        )
                                         _emit = (
                                             cleaned[: len(cleaned) - _hold] if _hold else cleaned
                                         )
@@ -42692,7 +42702,9 @@ class LlamaCppBackend:
                                                 cumulative_display,
                                             )
                                             # Same trailing-name hold as STREAMING, for this first flush out of BUFFERING.
-                                            _hold = _held_rehearsal_tail_len(cleaned, _detect_tools)
+                                            _hold = _held_rehearsal_tail_len(
+                                                cleaned, _detect_tools, index = _rehearsal_tail_index
+                                            )
                                             _emit = (
                                                 cleaned[: len(cleaned) - _hold]
                                                 if _hold
