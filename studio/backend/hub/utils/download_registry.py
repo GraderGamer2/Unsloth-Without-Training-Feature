@@ -13,6 +13,7 @@ import json
 import os
 import shlex
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -20,7 +21,7 @@ import time
 import weakref
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Callable, Iterator, Literal, NamedTuple, Optional, Sequence
+from typing import Callable, Iterator, Literal, Mapping, NamedTuple, Optional, Sequence
 
 from loggers import get_logger
 
@@ -985,23 +986,24 @@ def completed_blob_bytes(
 def finalized_blob_hashes(
     repo_type: str,
     repo_id: str,
-    blob_hashes: frozenset[str],
+    expected_sizes: Mapping[str, int],
     *,
     root: Optional[Path] = None,
 ) -> frozenset[str]:
-    """Return requested blob hashes that are finalized in the active cache."""
-    if not blob_hashes:
+    """Return requested regular blobs whose lengths agree with the Hub listing."""
+    if not expected_sizes:
         return frozenset()
     found: set[str] = set()
     for entry in iter_active_repo_cache_dirs(repo_type, repo_id, root = root):
         blobs_dir = entry / "blobs"
         if not blobs_dir.is_dir():
             continue
-        for blob_hash in blob_hashes:
+        for blob_hash, size in expected_sizes.items():
             if blob_hash in found:
                 continue
             try:
-                if (blobs_dir / blob_hash).is_file():
+                entry_info = (blobs_dir / blob_hash).stat()
+                if stat.S_ISREG(entry_info.st_mode) and entry_info.st_size == size:
                     found.add(blob_hash)
             except OSError:
                 continue

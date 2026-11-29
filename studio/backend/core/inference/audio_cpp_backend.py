@@ -645,6 +645,7 @@ class AudioCppBackend:
         cancel_event = None,
     ) -> None:
         with self._server_lock:
+            _raise_if_cancelled(cancel_event)
             self._stop_server_locked()
             model_path = audio_cpp_files.materialize(model)
             served = _with_session_overrides(_with_companions(model), self._session_overrides)

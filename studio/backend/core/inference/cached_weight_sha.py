@@ -12,7 +12,10 @@ import os
 import threading
 import time
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import TYPE_CHECKING, Iterable, Optional
+
+if TYPE_CHECKING:
+    from hub.utils.hf_tokens import HfTokenArg
 
 ENV_DISABLE = "UNSLOTH_REUSE_CACHED_PICKLE_WEIGHTS"
 _CHUNK = 8 * 1024 * 1024
@@ -53,13 +56,17 @@ def hub_sha256s(
     filenames: Iterable[str],
     *,
     revision: Optional[str] = None,
-    token: Optional[str] = None,
+    token: HfTokenArg = None,
 ) -> dict:
     """``{filename: sha256}`` for the LFS files of ``repo_id`` among ``filenames``, one Hub call for the uncached
     ones. A file the Hub stores without an LFS record, or any failure, is simply absent from the answer."""
     names = [str(n) for n in dict.fromkeys(filenames) if n]
     if not repo_id or not names or _offline():
         return {}
+    from hub.utils.hf_tokens import normalize_token, token_fingerprint
+
+    token = normalize_token(token)
+    prefix = (repo_id, revision, token_fingerprint(token))
     now = time.monotonic()
     pinned = (
         bool(revision)
@@ -70,7 +77,8 @@ def hub_sha256s(
     wanted: list = []
     with _lock:
         for name in names:
-            hit = _hub.get((repo_id, revision, name))
+            key = (*prefix, name)
+            hit = _hub.get(key)
             if (
                 hit is None
                 or (hit[0] is None and now - hit[1] > _MISS_TTL_S)
@@ -78,7 +86,7 @@ def hub_sha256s(
             ):
                 wanted.append(name)
             else:
-                _remember_hub((repo_id, revision, name), hit)
+                _remember_hub(key, hit)
                 if hit[0]:
                     out[name] = hit[0]
     if not wanted:
@@ -87,7 +95,7 @@ def hub_sha256s(
     try:
         from huggingface_hub import HfApi
         for entry in HfApi().get_paths_info(
-            repo_id, wanted, revision = revision, token = token or None
+            repo_id, wanted, revision = revision, token = token
         ):
             lfs = getattr(entry, "lfs", None)
             sha = lfs.get("sha256") if isinstance(lfs, dict) else getattr(lfs, "sha256", None)
@@ -97,13 +105,12 @@ def hub_sha256s(
     except Exception:  # noqa: BLE001 - offline, gated, rate limited: unverified, retried later
         with _lock:
             for name in wanted:
-                _remember_hub((repo_id, revision, name), (None, now))
+                _remember_hub((*prefix, name), (None, now))
         return out
     with _lock:
         for name in wanted:
             sha = answered.get(name)
-            # A listed non-LFS file is answered for good (""), a missing one retried after the TTL.
-            _remember_hub((repo_id, revision, name), (sha or None, now))
+            _remember_hub((*prefix, name), (sha or None, now))
             if sha:
                 out[name] = sha
     return out
@@ -214,7 +221,7 @@ def cached_copy_matches_hub(
     path: Optional[str],
     *,
     revision: Optional[str] = None,
-    token: Optional[str] = None,
+    token: HfTokenArg = None,
     expected: Optional[str] = None,
 ) -> bool:
     """True only when the Hub records an sha256 for ``repo_id/filename`` and ``path`` hashes to it."""

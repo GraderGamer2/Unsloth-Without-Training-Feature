@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import test from "node:test";
+import { isValidElement } from "react";
+import * as jsxRuntime from "react/jsx-runtime";
 import { projectSourceResearchQuestion } from "../src/features/chat/utils/project-source-research.ts";
+import { loadWithStubs } from "./helpers/module-stubs.ts";
 
 test("source search is explicit, project scoped, and only the latest user message", () => {
   const user = (text: string) => ({ role: "user", content: [{ type: "text", text }] });
@@ -79,4 +82,71 @@ test("web opt-in travels with the queued analysis settings", async () => {
   const adapter = await readFile(new URL("../src/features/chat/api/chat-adapter.ts", import.meta.url), "utf8");
   assert.match(queue, /"researchProjectWebEnabled"/);
   assert.match(adapter, /projectIdForResearch && projectWebEnabledAtSend \? \{ projectWebEnabled: true \}/);
+});
+
+function verifySourceControls(node: unknown, exportType: string): number {
+  if (Array.isArray(node)) {
+    const keys = node.flatMap((child: unknown) =>
+      isValidElement(child) && child.key !== null ? [child.key] : [],
+    );
+    assert.equal(new Set(keys).size, keys.length, "source controls share a sibling key");
+    return node.reduce<number>((count, child) => count + verifySourceControls(child, exportType), 0);
+  }
+  if (!isValidElement<{ children?: unknown }>(node)) return 0;
+  return Number(node.type === exportType) + verifySourceControls(node.props.children, exportType);
+}
+
+test("each source export control has its own identity alongside the search and import controls", () => {
+  const run = { id: "completed-search", status: "completed", steps: [], sources: [{}] };
+  const hooks = {
+    useState: (initial: unknown) => [initial ?? run, () => {}],
+    useRef: (initial: unknown) => ({ current: initial }),
+    useEffect: () => {},
+    useCallback: (callback: unknown) => callback,
+    useMemo: (getValue: () => unknown) => getValue(),
+  };
+  const common = { react: hooks, "react/jsx-runtime": jsxRuntime, "@/components/ui/button": { Button: "button" } };
+  const dir = "../src/features/rag/components/";
+  const { ProjectSourceResearch } = loadWithStubs<{ ProjectSourceResearch: (props: { projectId: string }) => unknown }>(
+    new URL(dir + "project-source-research.tsx", import.meta.url), {
+      ...common,
+      "@/features/chat/api/research-api": {},
+      "@/features/chat/external-providers": {},
+      "@/features/chat/stores/chat-runtime-store": {},
+      "@/features/chat/components/research-run-export": { ResearchRunExport: "research-export" },
+      "@/features/hub/lib/model-identity": {},
+      "./research-source-import": { ResearchSourceImport: "source-import" },
+    },
+  );
+  const { ProjectSourcesPanel } = loadWithStubs<{ ProjectSourcesPanel: (props: { projectId: string }) => unknown }>(
+    new URL(dir + "project-sources-panel.tsx", import.meta.url), {
+      ...common,
+      "@/features/native-intents": { useNativeFileDrop: () => ({}) },
+      "@/lib/api-base": { isTauri: true },
+      "@/lib/dropped-folders": {},
+      "@/lib/toast": {},
+      "@/lib/utils": { cn: () => "" },
+      "@hugeicons/core-free-icons": {},
+      "@/lib/folder-icons": {},
+      "@hugeicons/react": { HugeiconsIcon: "icon" },
+      "../api/rag-api": {},
+      "../types/rag": { isLinkedFolderManaged: () => false },
+      "./document-status-chip": {},
+      "./linked-folder-groups": {
+        groupByLinkedFolder: (documents: unknown[]) => ({ folders: [], loose: documents }),
+        useLinkedFolderNames: () => new Map(),
+      },
+      "./linked-folders-manager": { LinkedFoldersManager: "folder-manager" },
+      "./project-source-chip": { ProjectSourceChip: "source-chip" },
+      "./project-source-export": { ProjectSourceExport: "sources-export" },
+      "./project-source-research": { ProjectSourceResearch: "source-search" },
+      "./source-drop-policy": {},
+      "./use-rag-documents": { useRagDocuments: () => ({ documents: [{ id: "doc" }], canRetry: () => false }) },
+      "./use-upload-queue": { useUploadQueue: () => ({}) },
+      "./source-folder-copy": {},
+    },
+  );
+  const props = { projectId: "test-project" };
+  assert.equal(verifySourceControls(ProjectSourceResearch(props), "research-export"), 1);
+  assert.equal(verifySourceControls(ProjectSourcesPanel(props), "sources-export"), 1);
 });

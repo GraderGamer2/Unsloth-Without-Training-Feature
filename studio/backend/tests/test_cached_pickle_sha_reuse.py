@@ -273,6 +273,26 @@ def test_hub_lookups_are_cached_per_process(hub):
     assert len(hub.info_calls) == 1
 
 
+def test_gated_hub_metadata_is_cached_under_the_callers_credential(hub, monkeypatch):
+    import core.inference.cached_weight_sha as cws
+
+    filename = "Model-INT8.pt"
+    accesses = []
+
+    def paths_info(api, repo_id, paths, *, revision, token):
+        accesses.append(token)
+        if token != "authorized":
+            raise OSError("gated repository")
+        return [types.SimpleNamespace(path=filename, lfs={"sha256": _sha(PT_BYTES)})]
+
+    monkeypatch.setattr(huggingface_hub.HfApi, "get_paths_info", paths_info)
+    assert cws.hub_sha256s(REPO, [filename], token=False) == {}
+    assert cws.hub_sha256s(REPO, [filename], token="authorized") == {filename: _sha(PT_BYTES)}
+    assert cws.hub_sha256s(REPO, [filename], token="unauthorized") == {}
+    assert cws.hub_sha256s(REPO, [filename], token="authorized") == {filename: _sha(PT_BYTES)}
+    assert accesses == [False, "authorized", "unauthorized"]
+
+
 # --- diffusers pipelines: a cached, verified .bin is loaded instead of downloading safetensors --------------------
 
 

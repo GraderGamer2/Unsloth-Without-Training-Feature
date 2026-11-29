@@ -275,7 +275,6 @@ class SdCppServer:
             # A stop() that raced in before the lock already closed the client; do not leak a process.
             if self._stopped or self._abort.is_set():
                 raise SdCppCancelled("sd-server start was cancelled before launch.")
-            self._abort.clear()
             port = self._find_free_port()
             # empty scratch dir for sd-server's LoRA/upscaler/embeddings scans (errors if missing)
             self._scratch_dir = tempfile.mkdtemp(prefix = "sdcpp_dirs_")
@@ -316,6 +315,10 @@ class SdCppServer:
 
             # Spawn in the drain thread: PR_SET_PDEATHSIG is bound to the creating thread on Linux.
             def _own_process() -> None:
+                if self._abort.is_set():
+                    self._spawn_error = SdCppCancelled("sd-server start was cancelled before launch.")
+                    spawned.set()
+                    return
                 # Nothing in _graceful_shutdown unloads this engine, so gate every spawn on shutdown.
                 if is_process_shutting_down():
                     self._spawn_error = RuntimeError(
@@ -378,8 +381,10 @@ class SdCppServer:
             spawned.wait()
             if self._spawn_error is not None:
                 self._dispose()
+                if isinstance(self._spawn_error, SdCppCancelled):
+                    raise self._spawn_error
                 raise RuntimeError(f"failed to spawn sd-server: {self._spawn_error}")
-            if not self._wait_ready(startup_timeout):
+            if not self._wait_ready(startup_timeout) or self._abort.is_set():
                 tail = _diagnostic_tail(self._tail, keep = 30)
                 aborted = self._abort.is_set()
                 self._kill_locked()
@@ -410,7 +415,7 @@ class SdCppServer:
                 # Connection: close keeps a probe answered by a squatter out of the generation pool.
                 resp = self._client.get(url, headers = {"Connection": "close"}, timeout = 2.0)
                 if resp.status_code == 200 and self._port_is_ours():
-                    return True
+                    return not self._abort.is_set()
             except (*_TRANSPORT_ERRORS, httpx.TimeoutException):
                 pass
             pacer.wait()
@@ -594,7 +599,10 @@ class SdCppServer:
         except Exception as exc:  # noqa: BLE001
             logger.warning("error terminating sd-server: %s", exc)
         finally:
-            forget_pid(pid)
+            if proc.poll() is not None:
+                forget_pid(pid)
+            else:
+                logger.warning("sd-server pid %s is still exiting; keeping it tracked for shutdown", pid)
             self._process = None
             self.port = None
             if self._stdout_thread is not None:

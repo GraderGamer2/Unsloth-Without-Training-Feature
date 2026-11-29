@@ -24,6 +24,21 @@ _OVERSIZED = 54_400_261_312
 _UNDER_THE_CEILING = 49_859_583_136
 
 
+def _write_complete_blob(blobs, sibling, monkeypatch):
+    # Keep the file lookup real without allocating tens of GB on the test filesystem.
+    blob = blobs / sibling.lfs["sha256"]
+    blob.touch()
+    stat = Path.stat
+
+    def declared_size(path, *args, **kwargs):
+        result = stat(path, *args, **kwargs)
+        if path == blob:
+            return _types.SimpleNamespace(st_size = sibling.size, st_mode = result.st_mode)
+        return result
+
+    monkeypatch.setattr(Path, "stat", declared_size)
+
+
 class _Sibling:
     def __init__(self, rfilename: str, size: int):
         self.rfilename = rfilename
@@ -98,6 +113,24 @@ def test_a_scoped_file_list_is_measured_on_its_own_files(monkeypatch):
     )
 
 
+def test_an_incomplete_scoped_listing_does_not_claim_the_download_fits_http(monkeypatch):
+    monkeypatch.setattr(dl, "_repo_siblings", lambda *a, **k: (_Sibling("known.gguf", 1024),))
+    assert dl.largest_download_file_bytes("model", "org/Weights", files=["missing.gguf"]) is None
+    assert dl.largest_download_file_bytes(
+        "model", "org/Weights", files=["known.gguf", "missing.gguf"],
+    ) is None
+
+
+def test_truncated_blob_does_not_reopen_http_for_an_oversized_file(monkeypatch, tmp_path):
+    file = _Sibling("model.gguf", _OVERSIZED)
+    monkeypatch.setattr(dl, "_repo_siblings", lambda *a, **k: (file,))
+    blobs = tmp_path / "models--org--Weights" / "blobs"
+    blobs.mkdir(parents=True)
+    (blobs / file.lfs["sha256"]).write_bytes(b"partial data")
+    monkeypatch.setattr(download_registry, "iter_active_repo_cache_dirs", lambda *a, **k: iter([blobs.parent]))
+    assert dl.largest_download_file_bytes("model", "org/Weights", files=["model.gguf"]) == _OVERSIZED
+
+
 def test_a_model_snapshot_is_measured_on_the_files_it_actually_fetches(monkeypatch):
     """Ignored exports must not affect snapshot transport selection."""
     monkeypatch.setattr(dl, "_repo_siblings", lambda *a, **k: tuple(_flash_next_siblings()))
@@ -138,7 +171,7 @@ def test_a_finalized_blob_is_not_a_file_this_download_has_to_fetch(monkeypatch, 
 
     blobs = tmp_path / "models--unsloth--M-GGUF" / "blobs"
     blobs.mkdir(parents = True)
-    (blobs / oversized.lfs["sha256"]).write_bytes(b"")
+    _write_complete_blob(blobs, oversized, monkeypatch)
     monkeypatch.setattr(
         download_registry,
         "iter_active_repo_cache_dirs",
@@ -498,7 +531,7 @@ def test_the_rung_is_judged_on_the_cache_the_worker_leaves_behind(monkeypatch, t
 
     class _LandsTheBigShard(_Proc):
         def wait(self, timeout = None):
-            (blobs / oversized.lfs["sha256"]).write_bytes(b"")
+            _write_complete_blob(blobs, oversized, monkeypatch)
             return super().wait(timeout)
 
     assert _run_worker(registry, key, _LandsTheBigShard(1, b"xet failed on the second shard"))
@@ -652,7 +685,7 @@ def test_a_finalized_shard_still_reopens_http_on_a_failed_refresh(monkeypatch, t
 
     class _LandsTheBigShard(_Proc):
         def wait(self, timeout = None):
-            (blobs / oversized.lfs["sha256"]).write_bytes(b"")
+            _write_complete_blob(blobs, oversized, monkeypatch)
             return super().wait(timeout)
 
     assert _run_worker(registry, key, _LandsTheBigShard(1, b"xet failed on the second shard"))
@@ -889,7 +922,7 @@ def test_nothing_left_to_fetch_is_zero_not_unknown(monkeypatch, tmp_path):
     monkeypatch.setattr(dl, "_repo_siblings", lambda *a, **k: tuple(siblings))
     blobs = tmp_path / "models--unsloth--M-GGUF" / "blobs"
     blobs.mkdir(parents = True)
-    (blobs / siblings[0].lfs["sha256"]).write_bytes(b"")
+    _write_complete_blob(blobs, siblings[0], monkeypatch)
     monkeypatch.setattr(
         download_registry,
         "iter_active_repo_cache_dirs",

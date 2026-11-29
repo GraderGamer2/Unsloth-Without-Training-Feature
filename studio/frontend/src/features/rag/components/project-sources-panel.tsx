@@ -184,7 +184,7 @@ export function ProjectSourcesPanel({ projectId }: { projectId: string }) {
           void handleItems(fileItems(files));
         }}
       />
-      <ProjectSourceResearch key={projectId} projectId={projectId} />
+      <ProjectSourceResearch key={`research:${projectId}`} projectId={projectId} />
       <div className="mb-4 rounded-2xl bg-muted/30 px-5 py-4">
         <LinkedFoldersManager
           scope={{ type: "project", id: projectId }}
@@ -192,7 +192,7 @@ export function ProjectSourcesPanel({ projectId }: { projectId: string }) {
           onSourcesChanged={handleLinkedSourcesChanged}
         />
       </div>
-      {isTauri && !empty && <ProjectSourceExport key={projectId} projectId={projectId} documents={documents} />}
+      {isTauri && !empty && <ProjectSourceExport key={`export:${projectId}`} projectId={projectId} documents={documents} />}
       {empty ? (
         <div
           className={cn(

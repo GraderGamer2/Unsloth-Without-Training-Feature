@@ -784,6 +784,30 @@ def test_keep_warm_still_refuses_a_stash_whose_tokens_no_longer_fit(monkeypatch,
     assert not (tmp_path / "resume-x-slot0.bin").exists(), "a stash that cannot restore is deleted"
 
 
+def test_unload_stash_measures_each_manifest_once_when_evicting_many(monkeypatch):
+    from core.inference import llama_keepwarm as kw
+
+    idle = {"gguf": "idle", "size": 30}
+    stashes = [{"gguf": f"model-{index}", "size": 20} for index in range(20)]
+    reads = []
+
+    def size(manifest):
+        reads.append(manifest["gguf"])
+        return manifest["size"]
+
+    monkeypatch.setattr(kw, "_resume_bytes", size)
+    monkeypatch.setattr(kw, "_kv_resume", idle)
+    monkeypatch.setattr(kw, "_unload_kv", stashes.copy())
+    monkeypatch.setattr(llama_cpp, "_SLOT_SAVE_MAX_BYTES", 90)
+    evicted = []
+    kw._trim_unload_kv(evicted, keep_newest=True)
+
+    assert evicted == stashes[:-3]
+    assert kw._unload_kv == stashes[-3:]
+    assert kw._kv_resume is idle
+    assert len(reads) == 21 and len(set(reads)) == 21
+
+
 def test_every_slot_save_test_fakes_the_disk():
     # save_slots_for_resume skips on low free disk, so a test that leaves it to the host passes or fails
     # with the runner's disk: a save test goes red there, and a skip test can pass for the wrong reason.

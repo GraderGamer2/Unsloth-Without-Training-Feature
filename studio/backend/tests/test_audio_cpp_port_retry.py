@@ -11,6 +11,7 @@ transcription test failed. Here the port really is taken, by a listener bound as
 import socket
 import sys
 import textwrap
+import threading
 import types
 from pathlib import Path
 
@@ -114,6 +115,43 @@ def fake(tmp_path, monkeypatch):
 
 def _ports(state):
     return [int(line) for line in state.starts.read_text("utf-8").split()]
+
+
+def test_pre_cancelled_start_does_not_prepare_or_launch_the_runtime(fake, monkeypatch):
+    def unexpected_binary_check():
+        pytest.fail("cancelled startup tried to prepare the audio runtime")
+
+    monkeypatch.setattr(srv, "ensure_binary", unexpected_binary_check)
+    cancel = threading.Event()
+    cancel.set()
+    with pytest.raises(srv.AudioCppStartCancelledError):
+        srv.AudioCppServer.start(MODEL, "/models/fake.gguf", cancel_event=cancel)
+    assert not fake.dirs
+
+
+def test_cancellation_during_successful_readiness_probe_stops_the_child(fake, monkeypatch):
+    cancel = threading.Event()
+    child = []
+    probe = srv.AudioCppServer._probe
+
+    def cancelling_probe(server):
+        ready = probe(server)
+        if ready:
+            cancel.set()
+        return ready
+
+    monkeypatch.setattr(srv.AudioCppServer, "_probe", cancelling_probe)
+    server = None
+    try:
+        with pytest.raises(srv.AudioCppStartCancelledError):
+            server = srv.AudioCppServer.start(
+                MODEL, "/models/fake.gguf", cancel_event=cancel, on_process=child.append,
+            )
+        assert child and child[0].poll() is not None
+        assert not any(path.exists() for path in fake.dirs)
+    finally:
+        if server is not None:
+            server.stop()
 
 
 def test_a_port_taken_before_the_server_binds_it_is_retried_on_a_new_one(fake):

@@ -135,14 +135,14 @@ export function ProjectSourceResearch({projectId}: {projectId: string}) {
       <p className="mt-2 text-xs text-muted-foreground">Searches without creating a chat or report. Deep: up to 12 steps / 40 candidates; Exhaustive: up to 30 steps / 100 candidates. Nothing is permanently added until you select it.</p>
     </form>
     {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
-    {run && <div className="mt-3 space-y-2">
+    {run && <div key={run.id} className="mt-3 space-y-2">
       <p role="status" className="text-sm">{running ? `${run.status === "planning" ? "Planning search" : run.status === "cancelling" ? "Stopping" : "Discovering sources"} · ${run.sources.length} candidates` : `${run.status === "completed" ? "Search completed" : run.status === "cancelled" ? "Search stopped" : "Search failed"} · ${run.sources.length} candidates`}</p>
       {coverage && <p className="text-xs text-muted-foreground">{coverage.downloaded} acquired · {coverage.skippedExisting} existing or duplicate skipped · {coverage.distinctDomains} domains{coverage.uncoveredTerms.length ? ` · Unmatched topic terms: ${coverage.uncoveredTerms.join(", ")}` : ""}</p>}
       {running && <Button type="button" size="sm" variant="outline" disabled={run.status === "cancelling"} onClick={() => void stop()}>Stop search</Button>}
       {run.error && <p className="text-xs text-destructive">{run.error}</p>}
       {run.status === "failed" && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void retry()}>Retry search</Button>}
-      {!running && <ResearchRunExport key={run.id} runId={run.id} />}
-      {!running && (run.sources.length ? <ResearchSourceImport key={run.id} run={run} onDiscard={() => void discard()}/> :
+      {!running && <ResearchRunExport runId={run.id} />}
+      {!running && (run.sources.length ? <ResearchSourceImport run={run} onDiscard={() => void discard()}/> :
         <><p className="text-xs text-muted-foreground">No new candidates were found. Existing project sources are excluded.</p><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void discard()}>New search</Button></>)}
     </div>}
   </div>;

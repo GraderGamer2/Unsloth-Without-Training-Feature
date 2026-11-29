@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import re
 import stat
@@ -29,12 +28,7 @@ from hub.utils.gguf import (
     is_mmproj_filename,
     is_mtp_drafter_path,
 )
-from hub.utils.hf_tokens import (
-    ANONYMOUS_CACHE_IDENTITY,
-    HfTokenArg,
-    is_anonymous,
-    qualify_cache_identity,
-)
+from hub.utils.hf_tokens import HfTokenArg, token_fingerprint as token_fingerprint
 from hub.utils.host_paths import scrub_paths, short_path_for_log
 from hub.utils.state_dir import RepoType
 
@@ -477,16 +471,6 @@ def default_ref_snapshot(repo_dir: Path) -> Optional[Path]:
         return snapshot.resolve()
     except (OSError, ValueError):
         return None
-
-
-def token_fingerprint(hf_token: HfTokenArg) -> str:
-    """16-char SHA256 prefix used as a cache-key qualifier for gated repos, so per-token size/snapshot caches refuse to serve a previously fetched value back to a different token. A forced-anonymous caller is a different credential from one that may still fall back to the ambient token, so it takes its own identity."""
-    if is_anonymous(hf_token):
-        return ANONYMOUS_CACHE_IDENTITY
-    if not hf_token:
-        return ""
-    # Qualified: the same token value under a different cache authorization must not share verdicts.
-    return qualify_cache_identity(hf_token, hashlib.sha256(hf_token.encode()).hexdigest()[:16])
 
 
 def resolve_hf_cache_realpath(repo_dir: Path) -> Optional[str]:

@@ -189,13 +189,17 @@ def largest_download_file_bytes(
     cached = download_registry.finalized_blob_hashes(
         repo_type,
         repo_id,
-        frozenset(file.sha256 for file in candidates if file.sha256),
+        {file.sha256: file.size for file in candidates if file.sha256 and file.size > 0},
         root = Path(hub_cache) if hub_cache else None,
     )
-    return max(
-        (max(0, int(file.size or 0)) for file in candidates if file.sha256 not in cached),
-        default = 0,
+    remaining = [file for file in candidates if file.sha256 not in cached]
+    measured = max((max(0, file.size) for file in remaining), default = 0)
+    unmeasured = bool(wanted - {file.path for file in candidates}) or any(
+        file.size <= 0 for file in remaining
     )
+    if unmeasured and download_registry.http_size_ceiling_reason(measured) is None:
+        return None
+    return measured
 
 
 def _largest_file_bytes_for_job(

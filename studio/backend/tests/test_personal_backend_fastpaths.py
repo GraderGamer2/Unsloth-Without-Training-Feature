@@ -318,7 +318,7 @@ class AudioStartupTests(unittest.TestCase):
                                            Any=__import__("typing").Any, threading=__import__("threading"),
                                            _reserve_free_port=reserve, _cpu_threads=lambda: 1,
                                            _NO_CUDA_GRAPH_FAMILIES=set(), logger=SimpleNamespace(info=lambda *a: None),
-                                           is_process_shutting_down=lambda: False, child_env=lambda _: {},
+                                           _check_start_cancelled=lambda _: None, child_env=lambda _: {},
                                            child_popen_kwargs=lambda: {}, personal_vulkan=lambda: True,
                                            subprocess=SimpleNamespace(PIPE=-1, STDOUT=-2, DEVNULL=-3,
                                                                       Popen=lambda *a, **k: process),
@@ -705,7 +705,10 @@ class CacheAndBatchOptimizationTests(unittest.TestCase):
             return [SimpleNamespace(path=name, lfs={"sha256": "a" * 64})
                     for name in names if name != "missing"]
         hub.HfApi = lambda: SimpleNamespace(get_paths_info=paths)
-        with patch.dict(sys.modules, {"huggingface_hub": hub}):
+        with (
+            patch.dict(sys.modules, {"huggingface_hub": hub}),
+            patch.object(sys, "path", [str(BACKEND), *sys.path]),
+        ):
             revision = "b" * 40
             self.assertEqual(lookup("a/b", ["a", "b", "missing"], revision=revision),
                              {"a": "a" * 64, "b": "a" * 64})

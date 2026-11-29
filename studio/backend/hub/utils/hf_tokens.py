@@ -105,6 +105,15 @@ def qualify_cache_identity(hf_token: HfTokenArg, digest: str) -> str:
     )
 
 
+def token_fingerprint(hf_token: HfTokenArg) -> str:
+    """Cache qualifier for explicit, ambient, and forced-anonymous Hub access."""
+    if is_anonymous(hf_token):
+        return ANONYMOUS_CACHE_IDENTITY
+    if not hf_token:
+        return ""
+    return qualify_cache_identity(hf_token, hashlib.sha256(hf_token.encode()).hexdigest()[:16])
+
+
 # Both signs: a revoked token must not keep reading, a flapping Hub must not be re-dialled.
 _REPO_ACCESS_TTL_S = 60.0
 # Says nothing about the credential. MUST exceed the probe timeout or every caller re-stalls.

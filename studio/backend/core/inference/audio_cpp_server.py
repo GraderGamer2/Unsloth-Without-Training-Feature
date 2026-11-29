@@ -79,6 +79,13 @@ class AudioCppRequestCancelledError(RuntimeError):
     """The caller's cancel event fired while a request was in flight."""
 
 
+def _check_start_cancelled(cancel_event: Optional[threading.Event]) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise AudioCppStartCancelledError("Audio model loading was cancelled.")
+    if is_process_shutting_down():
+        raise AudioCppStartCancelledError("Unsloth is shutting down; not starting audiocpp_server.")
+
+
 class AudioCppRequestError(RuntimeError):
     """audiocpp_server answered a request with a non-2xx status."""
 
@@ -505,6 +512,7 @@ class AudioCppServer:
     ) -> "AudioCppServer":
         """on_process gets the Popen as soon as it exists, so training can preempt and terminate a
         start."""
+        _check_start_cancelled(cancel_event)
         binary = ensure_binary()
         problem = model_runtime_problem(model, binary)
         if problem:
@@ -581,13 +589,10 @@ class AudioCppServer:
                 model.id,
                 port,
             )
-            if is_process_shutting_down():
-                raise AudioCppStartCancelledError(
-                    "Unsloth is shutting down; not starting audiocpp_server."
-                )
             env = child_env(binary)
             if model.family in _NO_CUDA_GRAPH_FAMILIES:
                 env.setdefault("GGML_CUDA_DISABLE_GRAPHS", "1")
+            _check_start_cancelled(cancel_event)
             # Release once, as late as possible before the child binds.
             reserved, reservation = reservation, None
             reserved.close()
@@ -634,10 +639,6 @@ class AudioCppServer:
         try:
             if on_process is not None:
                 on_process(process)
-            if is_process_shutting_down():
-                raise AudioCppStartCancelledError(
-                    "Unsloth is shutting down; not starting audiocpp_server."
-                )
             server._wait_until_ready(cancel_event)
         except AudioCppUnavailableError as exc:
             # Only an exit that names the collision; read before stop() removes the log.
@@ -679,8 +680,7 @@ class AudioCppServer:
     def _wait_until_ready(self, cancel_event: Optional[threading.Event]) -> None:
         deadline = time.monotonic() + _SERVER_START_TIMEOUT_SECONDS
         while time.monotonic() < deadline:
-            if cancel_event is not None and cancel_event.is_set():
-                raise AudioCppStartCancelledError("Audio model loading was cancelled.")
+            _check_start_cancelled(cancel_event)
             if not self.alive():
                 tail = self.log_tail()
                 logger.warning("audiocpp_server exited during startup: %s", tail)
@@ -700,6 +700,7 @@ class AudioCppServer:
                     failure,
                 )
             if self._probe():
+                _check_start_cancelled(cancel_event)
                 return
             time.sleep(0.25)
         raise AudioCppUnavailableError("The audio runtime did not start in time.")

@@ -466,6 +466,48 @@ def test_start_aborted_by_concurrent_stop(patched):
         s.start(_FILES, startup_timeout = 30.0)
 
 
+def test_start_aborted_during_ready_response_reaps_the_server(patched):
+    popen = _FakePopen()
+    patched.setattr(srv.subprocess, "Popen", lambda *args, **kwargs: popen)
+
+    def cancel_on_get(url):
+        # stop() publishes this flag before it can acquire the startup lock.
+        server._abort.set()
+        return _Resp(200)
+
+    client = _FakeClient(get=cancel_on_get)
+    server = _server_with(popen, client)
+    try:
+        with pytest.raises(SdCppCancelled):
+            server.start(_FILES, startup_timeout=2.0)
+        assert popen.poll() is not None and client.closed
+        assert server.lora_dir is None
+    finally:
+        server.stop()
+
+
+def test_failed_server_termination_leaves_the_pid_adopted(patched):
+    import subprocess
+
+    class BusyChild(_FakePopen):
+        def terminate(self):
+            self.terminated = True
+
+        def kill(self):
+            self.killed = True
+
+        def wait(self, timeout=None):
+            raise subprocess.TimeoutExpired("sd-server", timeout)
+
+    popen = BusyChild()
+    forgotten = []
+    patched.setattr(srv, "forget_pid", forgotten.append)
+    server = _server_with(popen, _FakeClient())
+    server.stop()
+    assert popen.terminated and popen.killed
+    assert not forgotten
+
+
 def test_diagnostic_tail_keeps_the_reason_not_just_the_backtrace():
     """What a Metal host produces: the abort prints its cause, then ggml_print_backtrace fills the
     buffer with stack frames. Taking the last N lines reported addresses and no cause, so the

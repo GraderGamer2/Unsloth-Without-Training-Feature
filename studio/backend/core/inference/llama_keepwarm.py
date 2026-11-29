@@ -642,13 +642,20 @@ def _trim_unload_kv(stale: list, *, keep_newest: bool) -> None:
     global _kv_resume
     from core.inference.llama_cpp import _SLOT_SAVE_MAX_BYTES
 
-    def _kept_bytes() -> int:
-        resume = _resume_bytes(_kv_resume) if _kv_resume else 0
-        return resume + sum(map(_resume_bytes, _unload_kv))
+    evictable = len(_unload_kv) - int(keep_newest)
+    if evictable <= 0 and not (keep_newest and _kv_resume is not None):
+        return
 
-    while len(_unload_kv) > (1 if keep_newest else 0) and _kept_bytes() > _SLOT_SAVE_MAX_BYTES:
-        stale.append(_unload_kv.pop(0))
-    if keep_newest and _kv_resume is not None and _kept_bytes() > _SLOT_SAVE_MAX_BYTES:
+    sizes = [_resume_bytes(manifest) for manifest in _unload_kv]
+    kept_bytes = sum(sizes) + (_resume_bytes(_kv_resume) if _kv_resume else 0)
+    evicted = 0
+    while evicted < evictable and kept_bytes > _SLOT_SAVE_MAX_BYTES:
+        kept_bytes -= sizes[evicted]
+        evicted += 1
+    if evicted:
+        stale.extend(_unload_kv[:evicted])
+        del _unload_kv[:evicted]
+    if keep_newest and _kv_resume is not None and kept_bytes > _SLOT_SAVE_MAX_BYTES:
         stale.append(_kv_resume)
         _kv_resume = None
 

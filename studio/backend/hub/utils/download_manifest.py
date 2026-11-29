@@ -910,13 +910,14 @@ def expected_files_from_snapshot_dir(snapshot_dir: Path) -> list[ExpectedFile]:
         return out
     for path in entries:
         try:
-            if not path.is_file():
+            info = path.stat()
+            if not stat.S_ISREG(info.st_mode):
                 continue
             relative = path.relative_to(snapshot_dir).as_posix()
             out.append(
                 ExpectedFile(
                     path = relative,
-                    size = path.stat().st_size,
+                    size = info.st_size,
                     sha256 = None,
                 )
             )
