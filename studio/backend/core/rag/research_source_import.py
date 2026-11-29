@@ -259,7 +259,7 @@ def fetch_source_payload(url, title, policy, max_upload_bytes, *,
     tools = import_module("core.inference.tools")
     details = {} if details is None else details
     cancel_event = cancel_event or threading.Event()
-    details.update(sourceUrl=url, title=title, retrievedAt=int(time.time() * 1000))
+    details.update(sourceUrl=url, title=title, origin="external", retrievedAt=int(time.time() * 1000))
 
     candidate = _pdf_candidate(url) or url
     allowed, reason, _ = check_url_access(candidate, policy)
@@ -341,11 +341,17 @@ def fetch_source_payload(url, title, policy, max_upload_bytes, *,
         body = tools._render_page(("html", meta.get("url") or url, text), _MAX_SNAPSHOT_CHARS)
         # Reject challenge/empty pages before retaining HTML. The native parser
         # extracts text without executing HTML or requesting embedded resources.
+        if tools.is_unreadable_page(body):
+            raise ValueError("The source has no extractable text.")
         snapshot(url, title, body)
+        from core.rag.source_quality import assess_web_page
+        reference = assess_web_page(text, body, meta.get("url") or url, title)
+        reference.pop("sourceUrl", None)  # preserve the URL requested before redirects
+        details.update(reference)
         details.update(representation="original HTML", text=body[:12000],
                        contentSha256=hashlib.sha256(body.strip().encode("utf-8")).hexdigest(),
                        html=text[:1_000_000])
-        return _source_filename(url, title, ".html"), data
+        return _source_filename(url, details["title"], ".html"), data
     reason = _challenge_page_reason(text)
     if reason:
         raise ValueError(reason)

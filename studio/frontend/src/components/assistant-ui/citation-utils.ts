@@ -6,6 +6,10 @@ const RAG_SOURCES_SENTINEL = "__RAG_SOURCES__:";
 export interface Citation {
   id: string;
   filename: string;
+  title?: string;
+  sourceUrl?: string;
+  doi?: string;
+  section?: string;
   page?: number | null;
   score?: number | null;
   text: string;
@@ -19,7 +23,8 @@ function asNumber(value: unknown): number | null {
 
 function parseSentinelSources(result: unknown): Citation[] | null {
   if (typeof result !== "string") return null;
-  const idx = result.indexOf(RAG_SOURCES_SENTINEL);
+  const envelope = result.lastIndexOf(`\n${RAG_SOURCES_SENTINEL}`);
+  const idx = envelope < 0 ? result.indexOf(RAG_SOURCES_SENTINEL) : envelope + 1;
   if (idx < 0) return null;
   const payload = result.slice(idx + RAG_SOURCES_SENTINEL.length).trim();
   let rows: unknown;
@@ -38,6 +43,10 @@ function parseSentinelSources(result: unknown): Citation[] | null {
     return {
       id: chunkId ?? `${filename}-${i}`,
       filename,
+      title: typeof r.title === "string" ? r.title : undefined,
+      sourceUrl: typeof r.sourceUrl === "string" ? r.sourceUrl : undefined,
+      doi: typeof r.doi === "string" ? r.doi : undefined,
+      section: typeof r.section === "string" ? r.section : undefined,
       page: asNumber(r.page),
       score: asNumber(r.score),
       text: typeof r.text === "string" ? r.text : "",
@@ -255,10 +264,11 @@ export function citationLabel(
   citation: Citation,
   pages?: readonly number[],
 ): string {
+  const title = citation.title || citation.filename;
   if (pages && pages.length > 0) {
-    return `${citation.filename} · ${pageLabel(pages)}`;
+    return `${title} · ${pageLabel(pages)}`;
   }
   return citation.page != null
-    ? `${citation.filename} · p.${citation.page}`
-    : citation.filename;
+    ? `${title} · p.${citation.page}`
+    : title;
 }

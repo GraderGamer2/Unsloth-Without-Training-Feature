@@ -176,6 +176,41 @@ def test_tool_formats_chunks_and_sources(rag_conn, bow_embeddings, monkeypatch):
     ]
 
 
+def test_project_retrieval_prefers_independent_sources_and_keeps_provenance(rag_conn):
+    import json
+
+    scope = store.project_scope("quality")
+    generated_metadata = json.dumps({
+        "sourceUrl": "https://example.org/generated", "title": "Generated article",
+    })
+    article_metadata = json.dumps({
+        "sourceUrl": "https://example.org/article", "title": "Methods in practice", "doi": "10.98765/6789",
+    })
+    for document, metadata, content, doc_scope in (
+        ("generated", generated_metadata, "AI generated Llama-4\nalpha alpha alpha alpha bravo", scope),
+        ("paper", article_metadata, "# Methods\nalpha bravo patient sample and observations", scope),
+        ("other", article_metadata, "alpha alpha alpha bravo private unrelated project", store.project_scope("other")),
+    ):
+        store.create_document(rag_conn, scope=doc_scope, filename=f"{document}.html", document_id=document,
+                              sha256=document, source_metadata=metadata)
+        store.add_chunks(rag_conn, doc_scope, document, [_chunk(content, page=1)], [_embed(content)])
+        store.set_document_status(rag_conn, document, "completed", num_chunks=1)
+    rendered, sources = tool.search_knowledge_base_with_sources(
+        query="alpha bravo", scope_project_id="quality", mode="lexical", top_k=2,
+    )
+    assert [row["documentId"] for row in sources] == ["paper"]
+    assert sources[0]["page"] is None
+    assert sources[0]["section"] == "Methods"
+    assert sources[0]["doi"] == "10.98765/6789"
+    assert '<chunk id="1" source="Methods in practice" url="https://example.org/article"' in rendered
+    assert "unrelated project" not in rendered
+    generated_text, generated = tool.search_knowledge_base_with_sources(
+        query="alpha bravo generated article", scope_project_id="quality", mode="lexical", top_k=2,
+    )
+    assert any(row["documentId"] == "generated" for row in generated)
+    assert 'generated="yes"' in generated_text
+
+
 def test_tool_kb_scope_retrieves_from_db(rag_conn, bow_embeddings):
     _add_doc(rag_conn, "kb_K", "d1", "kb.pdf", "h1", "alpha bravo charlie", page = 1)
     text, sources = tool.search_knowledge_base_with_sources(query = "alpha bravo", scope_kb_id = "K")

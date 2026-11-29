@@ -1947,6 +1947,27 @@ def _decode_text(data: bytes, *, html: bool = False) -> str:
     return data.decode("cp1252", errors = "replace")
 
 
+def parse_web_html(path: str, source_url: str | None = None) -> list[Page]:
+    """Index the main text of an acquired page, keeping its original HTML on disk."""
+    from ..inference._html_to_md import SiteLinks, html_to_markdown
+    from .research_source_import import _challenge_page_reason, _raw_html_challenge_reason
+    from .source_quality import web_url
+
+    with open(path, "rb") as source:
+        raw = _decode_text(source.read(), html = True)
+    reason = _raw_html_challenge_reason(raw)
+    if reason:
+        raise ValueError(reason)
+    links = SiteLinks(source_url) if web_url(source_url) else None
+    text = html_to_markdown(raw, main_content = True, site_links = links, max_span_chars = len(raw) // 2)
+    if links:
+        text = links.strip(text)
+    reason = _challenge_page_reason(text)
+    if reason:
+        raise ValueError(reason)
+    return [_page(text, None)]
+
+
 def parse(path: str, *, want_images: bool = False):
     """Parse a file into pages by extension. Returns ``list[Page]``, or
     ``(list[Page], list[ParsedImage])`` when ``want_images=True`` (only PDFs yield

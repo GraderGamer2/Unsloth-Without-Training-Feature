@@ -18,6 +18,7 @@ from core.research.redaction import _sanitize_public_query
 from core.rag.research_source_import import (
     canonical_source_url, fetch_source_payload, retained_source,
 )
+from core.rag.source_quality import evidence_priority, source_reference
 
 _STOP = set("about after also and are best can could does find for from have how into more only research search should that the their them these this those use using what when where which will with would".split())
 _ACADEMIC = re.compile(r"\b(?:academic|scholarly|peer.reviewed|literature review|journal articles?|research papers?|doi|systematic review|scientific studies|thesis|dissertation|meta.analysis|psychology|psychological|interpersonal|social dynamics|social behaviour|social behavior|human behaviour|human behavior|peer influence|jurnal|artikel ilmiah|skripsi|penelitian|psikologi)\b", re.I)
@@ -223,41 +224,6 @@ def approved_project_web_query(query, plan, enabled, exhaustive, local_count, we
         return None
 
 
-def select_project_evidence(candidates, previous, limit):
-    """Prefer source diversity without discarding the highest-ranked unique evidence."""
-    if limit <= 0:
-        return []
-    used = {item.get("chunkId") for item in previous if item.get("chunkId")}
-    seen_text = {" ".join(str(item.get("snippet") or item.get("text") or "").split()).casefold()[:1500]
-                 for item in previous}
-    counts = {}
-    for item in previous:
-        doc = item.get("documentId") or item.get("filename")
-        counts[doc] = counts.get(doc, 0) + 1
-    pool = []
-    for item in candidates:
-        key = item.get("chunkId")
-        body = " ".join(str(item.get("text") or "").split()).casefold()[:1500]
-        if not key or not body or key in used or body in seen_text:
-            continue
-        used.add(key)
-        seen_text.add(body)
-        pool.append(item)
-    out = []
-    while pool and len(out) < limit:
-        # Keep the strongest initial hit; subsequently favour documents not
-        # represented yet, preserving original relevance order on ties.
-        index = 0 if not out and not previous else min(
-            range(len(pool)),
-            key=lambda i: (i + 4 * counts.get(pool[i].get("documentId") or pool[i].get("filename"), 0), i),
-        )
-        item = pool.pop(index)
-        doc = item.get("documentId") or item.get("filename")
-        counts[doc] = counts.get(doc, 0) + 1
-        out.append(item)
-    return out
-
-
 def legacy_interstitial_documents(project_id):
     """Exclude known challenge pages from analysis without modifying retained originals."""
     from pathlib import Path
@@ -357,6 +323,7 @@ class DiscoveryFrontier:
                 self.count += 1
                 if source.get("verification") in {"verified", "downloaded", "unreadable"}:
                     self.verified_count += 1
+                if source.get("verification") == "verified" and not source.get("qualityReview"):
                     self.domains.add(urlsplit(source.get("finalUrl") or source["url"]).hostname or "")
                     self.covered_words.update(self.question_words & words(source.get("title", "") + " " + (source.get("snippet") or "")))
             except (KeyError, ValueError):
@@ -413,9 +380,10 @@ class DiscoveryFrontier:
             self.followups.append(value)
 
     def record_batch(self, action, items):
-        good = [item for item in items if item.get("verification") != "inaccessible"]
+        acquired = [item for item in items if item.get("verification") != "inaccessible"]
+        good = [item for item in acquired if item.get("verification") == "verified" and not item.get("qualityReview")]
+        self.verified_count += len(acquired)
         for item in good:
-            self.verified_count += 1
             self.domains.add(urlsplit(item.get("finalUrl") or item["url"]).hostname or "")
             self.covered_words.update(self.question_words & words(item.get("title", "") + " " + (item.get("snippet") or "")))
         if action == "search":
@@ -553,7 +521,10 @@ class DiscoveryFrontier:
             from core.research.temporary_sources import remember
             cached = remember(self.project_id, self.run_id, item["url"], filename, payload, details, policy)
             extracted = details.get("text") or ""
-            return {**item, "verification": "verified" if extracted else "downloaded", "format": fmt,
+            reference = source_reference(details, filename, extracted)
+            return {**item, **reference,
+                    "qualityReview": bool(evidence_priority({**item, **reference}, self.question)),
+                    "verification": "verified" if extracted else "downloaded", "format": fmt,
                     "cached": cached, "sha256": sha, "contentSha256": content_hash,
                     "snippet": extracted[:(2000 if for_analysis else 800)] if extracted else item.get("snippet", ""),
                     "finalUrl": details.get("finalUrl") or item["url"],
@@ -616,7 +587,9 @@ class DiscoveryFrontier:
                         scores[item["url"]] += max(0, cosine) * max(1, len(keywords))
         except Exception:
             pass
-        verified.sort(key=lambda item: (item["verification"] == "inaccessible", -scores[item["url"]]))
+        verified.sort(key=lambda item: (
+            item["verification"] == "inaccessible", item.get("qualityReview", False), -scores[item["url"]],
+        ))
         for item in verified:
             item.pop("text", None)
         return verified

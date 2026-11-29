@@ -798,6 +798,7 @@ pub fn save_native_source_manifest(
     registry: State<'_, NativeSaveRegistry>,
     token: String,
     manifest: String,
+    research: Option<bool>,
 ) -> Result<String, String> {
     crate::native_intents::ensure_main_window(&webview)?;
     let directory = registry.resolve_directory(&token)?;
@@ -806,7 +807,12 @@ pub fn save_native_source_manifest(
     }
     let _: serde_json::Value = serde_json::from_str(&manifest)
         .map_err(|_| "Invalid source export manifest.".to_string())?;
-    let destination = unique_destination(&directory, "unsloth-sources.json")?;
+    let filename = if research.unwrap_or(false) {
+        "unsloth-research.json"
+    } else {
+        "unsloth-sources.json"
+    };
+    let destination = unique_destination(&directory, filename)?;
     let mut temporary = staged_temp_file(&destination)?;
     temporary.write_all(manifest.as_bytes()).map_err(|e| e.to_string())?;
     temporary.as_file().sync_all().map_err(|e| e.to_string())?;

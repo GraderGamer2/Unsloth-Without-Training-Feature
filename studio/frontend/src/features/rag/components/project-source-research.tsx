@@ -4,6 +4,7 @@ import { cancelResearchRun, retryResearchRun, createProjectResearchRun, discardP
 import { loadConnectionsEnabled, loadExternalProviders, parseExternalModelId, providerModelSupportsStudioTools } from "@/features/chat/external-providers";
 import { useChatRuntimeStore } from "@/features/chat/stores/chat-runtime-store";
 import type { ResearchDepth, ResearchRun } from "@/features/chat/types/research";
+import { ResearchRunExport } from "@/features/chat/components/research-run-export";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { pinnedCheckpoint, servedCheckpoint } from "@/features/hub/lib/model-identity";
 import { ResearchSourceImport } from "./research-source-import";
@@ -140,6 +141,7 @@ export function ProjectSourceResearch({projectId}: {projectId: string}) {
       {running && <Button type="button" size="sm" variant="outline" disabled={run.status === "cancelling"} onClick={() => void stop()}>Stop search</Button>}
       {run.error && <p className="text-xs text-destructive">{run.error}</p>}
       {run.status === "failed" && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void retry()}>Retry search</Button>}
+      {!running && <ResearchRunExport key={run.id} runId={run.id} />}
       {!running && (run.sources.length ? <ResearchSourceImport key={run.id} run={run} onDiscard={() => void discard()}/> :
         <><p className="text-xs text-muted-foreground">No new candidates were found. Existing project sources are excluded.</p><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void discard()}>New search</Button></>)}
     </div>}

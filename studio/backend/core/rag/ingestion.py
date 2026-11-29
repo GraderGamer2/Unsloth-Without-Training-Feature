@@ -541,6 +541,8 @@ def _run(
             from .source_image import image_pages
             pages = image_pages(stored_path)
             extraction = "ocr-only" if any("Local OCR transcription" in page.text for page in pages) else "vision"
+        elif research_meta and research_meta.get("sourceUrl") and stored_path.lower().endswith((".html", ".htm")):
+            pages = parsers.parse_web_html(stored_path, research_meta.get("finalUrl") or research_meta["sourceUrl"])
         else:
             pages = parsers.parse(stored_path)
             if research_meta is not None and stored_path.lower().endswith((".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".pptm", ".odt", ".ods", ".odp")):

@@ -9218,9 +9218,11 @@ const AssistantActionBar: FC = () => {
                   onSelect={() => {
                     // Not getCopyText, which drops reasoning, tools and citations. Stripped: saved
                     // tokens would teach the model ids that resolve to nothing.
+                    const message = aui.message().getState();
+                    const isResearchReport = Boolean(message.metadata.custom?.researchRunId);
                     const text = stripSearchImageTokens(
                       replySourceMarkdown(
-                        aui.message().getState().content,
+                        message.content,
                         toolResultModelText,
                       ),
                     );
@@ -9247,6 +9249,7 @@ const AssistantActionBar: FC = () => {
                         thread.projectId,
                         text,
                         title,
+                        { origin: isResearchReport ? "research_report" : "assistant_reply" },
                       );
                     })();
                   }}

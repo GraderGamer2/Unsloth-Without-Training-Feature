@@ -6,12 +6,13 @@ import type { ResearchRun } from "@/features/chat/types/research";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { announceProjectSourcesUpdated, importResearchSource, invalidateProjectSources } from "../api/rag-api";
 import { watchIngestion } from "../api/save-markdown-source";
+import { sourceQualityNotes } from "../types/rag";
 
 export function ResearchSourceImport({ run, onDiscard }: { run: ResearchRun; onDiscard?: () => void }) {
   const [projectId, setProjectId] = useState<string | null>(run.projectId ?? null);
   const [expanded, setExpanded] = useState(Boolean(run.projectId));
   const sources = useMemo(() => Array.from(new Map(run.sources.map(s => [s.url, s])).values()), [run.sources]);
-  const [selected, setSelected] = useState<Set<string>>(() => new Set(sources.filter(s => s.verification !== "inaccessible").map(s => s.url)));
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(sources.filter(s => s.verification !== "inaccessible" && !s.qualityReview).map(s => s.url)));
   const [queued, setQueued] = useState<Set<string>>(new Set());
   const [indexed, setIndexed] = useState<Set<string>>(new Set());
   const [existing, setExisting] = useState<Set<string>>(new Set());
@@ -102,7 +103,7 @@ export function ResearchSourceImport({ run, onDiscard }: { run: ResearchRun; onD
         <div className="max-h-80 space-y-2 overflow-y-auto">
           {sources.map(source => <label key={source.url} className="flex items-start gap-2 rounded-lg bg-muted/30 p-2">
             <input type="checkbox" className="mt-1" checked={queued.has(source.url) || selected.has(source.url)}
-              disabled={busy || queued.has(source.url)} onChange={e => {
+              disabled={busy || queued.has(source.url) || source.verification === "inaccessible"} onChange={e => {
                 const checked = e.target.checked;
                 setSelected(prev => { const next = new Set(prev); if (checked) next.add(source.url); else next.delete(source.url); return next; });
               }} />
@@ -111,6 +112,9 @@ export function ResearchSourceImport({ run, onDiscard }: { run: ResearchRun; onD
               <span className="block break-all text-xs text-muted-foreground">{source.url}</span>
               {source.verification && <span className="block text-xs text-muted-foreground">
                 {source.format ? source.format + " · " : ""}{source.verification === "verified" ? "Text extracted; not yet indexed" : source.verification === "downloaded" || source.verification === "unreadable" ? "Original acquired; extraction pending" : "Inaccessible"}
+              </span>}
+              {source.qualityReview && <span className="block text-xs text-muted-foreground">
+                Review before keeping · {sourceQualityNotes(source).join(" · ")}
               </span>}
               {source.snippet && <span className="block text-xs text-muted-foreground line-clamp-3">{source.snippet}</span>}
               {source.error && <span className="block text-xs text-destructive">{source.error}</span>}

@@ -19,14 +19,14 @@ import time
 import unicodedata
 import uuid
 from contextlib import contextmanager
-from typing import Annotated, Iterator
+from typing import Annotated, Iterator, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from auth.authentication import get_current_subject, request_admitted_without_credential
-from core.rag import config, folder_sync, ingestion, reembed, retrieval, store
+from core.rag import config, folder_sync, ingestion, reembed, retrieval, source_quality, store
 from storage import rag_db
 from utils.account_context import (
     OWNER,
@@ -228,12 +228,7 @@ def _is_managed_preview_path(stored_path: str) -> bool:
 
 
 def _doc_view(row: dict) -> dict:
-    try:
-        metadata = json.loads(row.get("source_metadata") or "{}")
-        if not isinstance(metadata, dict):
-            metadata = {}
-    except (ValueError, TypeError):
-        metadata = {}
+    metadata = source_quality.read_metadata(row.get("source_metadata"))
     return {
         "id": row["id"],
         "filename": row["filename"],
@@ -246,9 +241,10 @@ def _doc_view(row: dict) -> dict:
         "linkedFolderId": row.get("linked_folder_id"),
         "managed": bool(row.get("linked_folder_id")),
         "createdAt": row.get("created_at"),
-        "researchSource": bool(row.get("source_metadata")),
+        "researchSource": bool(row.get("source_metadata")) and metadata.get("origin") not in source_quality.CHAT_ORIGINS,
         "extraction": metadata.get("extraction"),
         "extractionWarning": metadata.get("extractionWarning"),
+        "provenance": source_quality.source_reference(metadata, row["filename"]) if metadata else None,
     }
 
 
@@ -635,6 +631,8 @@ def upload_project_document(
     ocr: bool | None = Form(None),
     caption: bool | None = Form(None),
     subject: str = Depends(get_current_subject),
+    source_origin: Annotated[Literal["assistant_reply", "research_report", "chat_transcript"] | None,
+                             Form(alias = "sourceOrigin")] = None,
 ) -> dict:
     _require_rag()
     from storage.studio_db import get_chat_project
@@ -659,6 +657,7 @@ def upload_project_document(
                     ocr = ocr,
                     caption = caption,
                     content_hash = content_hash,
+                    source_metadata = json.dumps({"origin": source_origin}) if source_origin else None,
                 )
     except Exception:
         _remove_stored_upload(stored_path)
@@ -774,11 +773,8 @@ def import_research_source(
                     def same_content(doc):
                         if doc.get("sha256") == content_hash:
                             return True
-                        try:
-                            metadata = json.loads(doc.get("source_metadata") or "{}")
-                            return bool(details.get("contentSha256") and metadata.get("contentSha256") == details["contentSha256"])
-                        except (TypeError, ValueError):
-                            return False
+                        metadata = source_quality.read_metadata(doc.get("source_metadata"))
+                        return bool(details.get("contentSha256") and metadata.get("contentSha256") == details["contentSha256"])
                     existing = next((doc for doc in store.list_documents(conn, scope)
                                      if same_content(doc) and (doc.get("status") in {"completed", "pending", "running"} or doc.get("source_metadata"))), None)
                 finally:
@@ -793,7 +789,7 @@ def import_research_source(
                         ocr = True if filename.lower().endswith(".pdf") else None,
                         caption = True, content_hash = content_hash,
                         source_metadata = json.dumps({key: details[key] for key in
-                            ("sourceUrl","finalUrl","title","retrievedAt","contentType","originalFilename","representation","contentSha256")
+                            (*source_quality.PROVENANCE_FIELDS, "retrievedAt", "contentType", "originalFilename", "representation", "contentSha256")
                             if key in details}, ensure_ascii=False),
                         stage_slots = research_source_import.INDEX_SLOTS,
                     )
@@ -860,7 +856,8 @@ def project_document_export_url(
         conn.close()
     token = _sign_document(document_id)
     return {"url": f"/api/rag/documents/{document_id}/file-signed?token={token}",
-            "filename": filename, "representation": representation, "sourceUrl": source_url}
+            "filename": filename, "representation": representation, "sourceUrl": source_url,
+            "provenance": source_quality.source_reference(metadata, doc["filename"])}
 
 
 @router.post("/projects/{project_id}/documents/{document_id}/retry-research")

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Add project-owned runs to the existing durable research store, without dummy chats."""
+import re
 import sqlite3
 
 
@@ -39,13 +40,13 @@ def ensure_project_scope(conn: sqlite3.Connection) -> None:
         ddl = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='research_runs'").fetchone()[0]
         for old, new in (
             ("CREATE TABLE research_runs", "CREATE TABLE research_runs_new"),
-            ("thread_id TEXT NOT NULL REFERENCES chat_threads", "thread_id TEXT REFERENCES chat_threads"),
-            ("user_message_id TEXT NOT NULL REFERENCES chat_messages", "user_message_id TEXT REFERENCES chat_messages"),
-            ("status TEXT NOT NULL CHECK", "project_id TEXT REFERENCES chat_projects(id) ON DELETE CASCADE,\n            status TEXT NOT NULL CHECK"),
+            (r"\bthread_id\s+TEXT\s+NOT\s+NULL\b", "thread_id TEXT"),
+            (r"\buser_message_id\s+TEXT\s+NOT\s+NULL\b", "user_message_id TEXT"),
+            (r"\bstatus\s+TEXT\s+NOT\s+NULL\b", "project_id TEXT REFERENCES chat_projects(id) ON DELETE CASCADE,\n            status TEXT NOT NULL"),
         ):
-            if ddl.count(old) != 1:
+            ddl, count = re.subn(old, new, ddl, flags=re.IGNORECASE)
+            if count != 1:
                 raise RuntimeError("Unsupported research schema; existing data was not changed")
-            ddl = ddl.replace(old, new)
         ddl = ddl.rstrip()
         if not ddl.endswith(")"):
             raise RuntimeError("Unexpected research schema")

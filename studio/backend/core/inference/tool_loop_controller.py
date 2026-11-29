@@ -1299,6 +1299,7 @@ class ToolLoopController:
         session_id: str | None = None,
         thread_id: str | None = None,
         loaded_mcp_tools: Collection[str] = (),
+        deduplicate_project_evidence: bool = False,
     ) -> None:
         self._session_id = session_id
         self._thread_id = thread_id
@@ -1330,6 +1331,7 @@ class ToolLoopController:
         self._history: list[_ToolCallRecord] = []
         self._force_final_answer = False
         self._awaiting_user = False
+        self._project_evidence: list[dict] | None = [] if deduplicate_project_evidence else None
 
     @property
     def awaiting_user(self) -> bool:
@@ -1484,6 +1486,8 @@ class ToolLoopController:
     def record_result(self, decision: ToolCallDecision, result: Any) -> ToolCallCompletion:
         """Record a real tool execution and return model/frontend payload helpers."""
         result_text = result if isinstance(result, str) else str(result)
+        if self._project_evidence is not None and decision.tool_name == "search_knowledge_base":
+            result_text = self._new_project_evidence(result_text, str(decision.arguments.get("query") or ""))
         failed = is_tool_error(result_text)
         # Sticky for the batch: a parallel call that succeeds does not unblock the user.
         self._awaiting_user = self._awaiting_user or awaits_user(result_text)
@@ -1534,6 +1538,29 @@ class ToolLoopController:
             is_error = failed,
             executed = True,
         )
+
+    def _new_project_evidence(self, result: str, query: str) -> str:
+        from core.inference.tools import RAG_SOURCES_SENTINEL
+        from core.rag.source_quality import select_evidence
+        from core.rag.tool import render_sources
+
+        previous = self._project_evidence
+        _, separator, payload = result.rpartition(RAG_SOURCES_SENTINEL)
+        if not separator or previous is None:
+            return result
+        try:
+            sources = json.loads(payload)
+        except (ValueError, RecursionError):
+            return result
+        if not sources or not isinstance(sources, list) or not all(isinstance(item, dict) for item in sources):
+            return result
+        selected = select_evidence(sources, previous, len(sources), query) if previous else sources
+        previous.extend(selected)
+        if not selected:
+            return "These results repeat evidence already retrieved in this reply. Use the earlier passages or search for another aspect."
+        if selected == sources:
+            return result
+        return render_sources(selected) + separator + json.dumps(selected, ensure_ascii = False)
 
     def _remember_mcp_tools(self, names) -> None:
         if not names:

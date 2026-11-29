@@ -14,6 +14,37 @@ export interface KnowledgeBase {
 
 export type DocumentStatus = "pending" | "running" | "completed" | "failed";
 
+export type SavedChatOrigin = "assistant_reply" | "research_report" | "chat_transcript";
+
+export interface SourceProvenance {
+  title?: string;
+  origin?: SavedChatOrigin | "external";
+  sourceUrl?: string;
+  finalUrl?: string;
+  canonicalUrl?: string;
+  publicationType?: string;
+  authors?: string[];
+  publishedAt?: string;
+  publisher?: string;
+  doi?: string;
+  qualitySignals?: string[];
+}
+
+const qualityLabels: Record<string, string> = {
+  explicit_ai_disclosure: "Page discloses AI generation",
+  listing_or_homepage: "Listing or homepage",
+  little_extracted_text: "Little readable content",
+  learning_exercise: "Learning exercise",
+};
+
+export function sourceQualityNotes(source?: SourceProvenance | null): string[] {
+  if (!source) return [];
+  return [
+    ...(source.origin && source.origin !== "external" ? ["Saved conversation material"] : []),
+    ...(source.qualitySignals ?? []).flatMap(signal => qualityLabels[signal] ? [qualityLabels[signal]] : []),
+  ];
+}
+
 export interface RagDocument {
   id: string;
   filename: string;
@@ -28,6 +59,7 @@ export interface RagDocument {
   researchSource?: boolean;
   extraction?: string | null;
   extractionWarning?: string | null;
+  provenance?: SourceProvenance | null;
   createdAt?: string | null;
 }
 

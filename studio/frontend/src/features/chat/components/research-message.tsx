@@ -25,6 +25,7 @@ import type { ResearchMessageMetadata } from "../types/research";
 import { researchReplyOwnsRun } from "../utils/research-run-binding";
 import { researchCitation } from "../utils/research-citations";
 import { researchStatusLabel } from "./research-activity-panel";
+import { ResearchRunExport } from "./research-run-export";
 import { Tick02Icon } from "@/lib/tick-icon";
 import { ResearchSourceImport } from "@/features/rag/components/research-source-import";
 
@@ -82,8 +83,8 @@ export function ResearchMessage(): ReactElement | null {
   }
 
   // Keep discovered evidence usable even when synthesis fails or the run is stopped.
-  if ((run.status === "completed" || run.status === "failed" || run.status === "cancelled") &&
-      (run.report || run.sources.length || (run.documentSources?.length ?? 0))) {
+  if (run.status === "completed" || ((run.status === "failed" || run.status === "cancelled") &&
+      (run.report || run.sources.length || (run.documentSources?.length ?? 0)))) {
     const failed = run.status === "failed";
     const stopped = run.status === "cancelled";
     const sources: SourceData[] = run.sources.map((source) => ({
@@ -105,6 +106,7 @@ export function ResearchMessage(): ReactElement | null {
       ),
     ).size;
     const sourceCount = sources.length + documentCount;
+    const coverage = run.steps.filter(step => step.result?.projectCoverage).at(-1)?.result?.projectCoverage;
     return (
       <div className="min-w-0">
         <button
@@ -138,6 +140,11 @@ export function ResearchMessage(): ReactElement | null {
         {run.sources.length > 0 && <ResearchSourceImport key={run.id} run={run} />}
         <DocumentSourcesGroup sources={documentSources} />
         <DocumentSourcesGroup sources={mcpSources} label="MCP Sources" />
+        {coverage && <p className="text-xs text-muted-foreground">
+          {coverage.documentsContributingEvidence} of {coverage.indexedDocuments} indexed documents contributed {coverage.uniquePassages} passages.
+          {coverage.documentsMatchedByRetrieval} matched retrieval in a collection of {coverage.retainedDocuments}.
+        </p>}
+        <ResearchRunExport key={run.id} runId={run.id} />
       </div>
     );
   }
@@ -203,6 +210,7 @@ export function ResearchMessage(): ReactElement | null {
           >
             {needsApproval ? "Review plan" : "View activity"}
           </Button>
+          {(failed || cancelled) && <ResearchRunExport key={run.id} runId={run.id} />}
         </div>
       </div>
     </div>

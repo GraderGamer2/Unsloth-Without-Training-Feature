@@ -11,6 +11,10 @@ export function researchCitation(
   return {
     id: source.chunkId ?? String(source.id ?? index),
     filename: source.filename,
+    title: source.title,
+    sourceUrl: source.sourceUrl,
+    doi: source.doi,
+    section: source.section,
     page: source.page,
     score: source.score,
     text: source.snippet ?? "",

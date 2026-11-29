@@ -1071,9 +1071,11 @@ def _merge_scraped_evidence(raw_result: str, scraped_section: str) -> str:
 
 
 def _split_rag_result(result: str) -> tuple[str, list[dict[str, Any]]]:
-    if RAG_SOURCES_SENTINEL not in result:
+    from core.rag.source_quality import PROVENANCE_FIELDS
+
+    text, separator, raw_sources = result.rpartition(RAG_SOURCES_SENTINEL)
+    if not separator:
         return result, []
-    text, raw_sources = result.split(RAG_SOURCES_SENTINEL, 1)
     try:
         candidates = json.loads(raw_sources)
     except (TypeError, ValueError, json.JSONDecodeError):
@@ -1086,6 +1088,7 @@ def _split_rag_result(result: str) -> tuple[str, list[dict[str, Any]]]:
             continue
         sources.append(
             {
+                **{key: candidate[key] for key in (*PROVENANCE_FIELDS, "section") if key in candidate},
                 "kind": "knowledge_base",
                 "chunkId": candidate.get("chunkId"),
                 "documentId": candidate.get("documentId"),
@@ -1096,6 +1099,33 @@ def _split_rag_result(result: str) -> tuple[str, list[dict[str, Any]]]:
             }
         )
     return text.rstrip(), sources
+
+
+def _research_document_label(source: dict) -> str:
+    label = source.get("title") or source.get("filename") or "Document"
+    if source.get("sourceUrl"):
+        label += f" | {source['sourceUrl']}"
+    if source.get("publicationType"):
+        label += f" | {source['publicationType'].replace('_', ' ')}"
+    from core.rag.source_quality import generated_evidence
+    if generated_evidence(source):
+        label += " | generated commentary"
+    return label
+
+
+def _project_coverage(documents, evaluated, contributing, excluded, passage_count, duplicates):
+    usable = {doc["id"] for doc in documents if doc["status"] == "completed" and doc.get("num_chunks")}
+    return {
+        "retainedDocuments": len(documents),
+        "indexedDocuments": len(usable),
+        "documentsMatchedByRetrieval": len(evaluated),
+        "documentsContributingEvidence": len(contributing),
+        "uniquePassages": passage_count,
+        "duplicatesSkipped": duplicates,
+        "unindexedDocuments": len(documents) - len(usable),
+        "excludedDocuments": sorted(excluded),
+        "indexedDocumentsWithoutRetrievedMatches": len(usable - evaluated - excluded.keys()),
+    }
 
 
 def _mcp_evidence(sources: list[dict]) -> str:
@@ -2576,15 +2606,20 @@ class ResearchSupervisor:
             run["userMessageId"],
             str(run["config"].get("question") or ""),
         )
+        from core.rag.source_quality import PROVENANCE_FIELDS, select_evidence
         from core.research.discovery import DiscoveryFrontier, complementary_search, research_search
-        invalid_project_docs = set()
+        project_documents = []
+        excluded_project_docs = {}
+        evaluated_project_docs = set()
+        project_duplicates = 0
         if project_grounded:
-            from core.research.discovery import legacy_interstitial_documents
-            invalid_project_docs = await asyncio.to_thread(
-                legacy_interstitial_documents, run["config"]["ragScope"]["project_id"]
+            from core.research.discovery import legacy_interstitial_documents, retained_documents
+            project_id = run["config"]["ragScope"]["project_id"]
+            project_documents, invalid = await asyncio.gather(
+                asyncio.to_thread(retained_documents, project_id),
+                asyncio.to_thread(legacy_interstitial_documents, project_id),
             )
-            if invalid_project_docs:
-                notes.append(f"Source validation excluded {len(invalid_project_docs)} retained browser verification pages; originals were not deleted.")
+            excluded_project_docs.update(dict.fromkeys(invalid, "browser verification page"))
         discovery_project_id = run["config"]["ragScope"]["project_id"] if project_web else run.get("projectId")
         frontier = await asyncio.to_thread(DiscoveryFrontier, question, discovery_project_id, exhaustive, max_sources, run["id"])
         question_urls = [
@@ -2607,6 +2642,10 @@ class ResearchSupervisor:
 
         for step in run.get("steps") or []:
             result = step.get("result") if isinstance(step.get("result"), dict) else {}
+            local_search = result.get("localSearch") or {}
+            evaluated_project_docs.update(local_search.get("matchedDocumentIds") or ())
+            excluded_project_docs.update(local_search.get("excludedDocumentReasons") or {})
+            project_duplicates += int(local_search.get("duplicatesSkipped") or 0)
             action = str(result.get("action") or "search")
             argument = str(result.get("input") or step.get("query") or "")
             if action == "fetch":
@@ -2662,7 +2701,7 @@ class ResearchSupervisor:
                     document_sources.append({**source, "stepPosition": step["position"]})
                 accepted_rag_sources.append(source)
             rag_evidence = "\n".join(
-                f"{item.get('filename') or 'Document'}: "
+                f"{_research_document_label(item)}: "
                 f"{item.get('text') or item.get('snippet') or ''}"
                 for item in accepted_rag_sources
                 if item.get("kind") != "mcp"
@@ -2702,6 +2741,13 @@ class ResearchSupervisor:
                     action = {"action": "search", "title": "Search retained project sources", "query": question[:1200]}
                 else:
                     action = _next_unused_seed_action(run["plan"], used_queries)
+                if action is None and exhaustive and len(project_documents) > 1:
+                    # Local follow-up queries never qualify as user-approved network queries.
+                    for focus in ("methods and limitations", "contradictory findings and independent evidence"):
+                        query = f"{question[:1040]} {focus}"
+                        if query not in used_queries:
+                            action = {"action": "search", "title": f"Review {focus}", "query": query}
+                            break
                 if action is None or (len(document_sources) >= max_sources and (not project_web or len(sources) >= max_sources)):
                     break
             elif source_only:
@@ -2898,9 +2944,12 @@ class ResearchSupervisor:
             )
             await self._check_worker_write(run["id"], seq is not None)
             mcp_sources = []
+            local_search = {}
+            search_results = []
+            source_validation = []
             if project_grounded:
                 from core.rag.tool import search_knowledge_base_with_sources
-                from core.research.discovery import approved_project_web_query, select_project_evidence
+                from core.research.discovery import approved_project_web_query
                 used_queries.add(argument)
                 # Overfetch bounded candidates, then prioritize new documents
                 # and unique passages; do not enlarge ordinary-chat tool budgets.
@@ -2910,12 +2959,24 @@ class ResearchSupervisor:
                     scope_project_id=run["config"]["ragScope"]["project_id"],
                     top_k=60 if exhaustive else 30,
                     mode="hybrid",
+                    rerank_project=False,
                 )
-                selected = select_project_evidence(
-                    [item for item in candidates if item.get("documentId") not in invalid_project_docs],
+                matched = {item["documentId"] for item in candidates if item.get("documentId")}
+                evaluated_project_docs.update(matched)
+                selection_stats = {}
+                selected = select_evidence(
+                    [item for item in candidates if excluded_project_docs.get(item.get("documentId")) != "browser verification page"],
                     document_sources,
                     min(max_sources - len(document_sources), 6 if exhaustive else 4),
+                    question, exclude_generated=True, stats=selection_stats,
                 )
+                excluded_project_docs.update(dict.fromkeys(selection_stats["generatedExcluded"], "generated material"))
+                project_duplicates += selection_stats["duplicatesSkipped"]
+                local_search = {
+                    "matchedDocumentIds": sorted(matched),
+                    "excludedDocumentReasons": excluded_project_docs.copy(),
+                    "duplicatesSkipped": selection_stats["duplicatesSkipped"],
+                }
                 rag_result = RAG_SOURCES_SENTINEL + json.dumps(selected, ensure_ascii=False)
                 result = "" if selected else "No matching new passages in the retained project sources."
                 public_query = approved_project_web_query(
@@ -2978,10 +3039,18 @@ class ResearchSupervisor:
                 )
                 side_tasks = [task for task in (rag_task, mcp_task) if task is not None]
                 try:
-                    result = await asyncio.to_thread(
-                        research_search, argument, website_policy,
-                        self._cancel_event(run["id"]), tool_timeout, exhaustive,
-                    )
+                    if source_only:
+                        result = await asyncio.to_thread(
+                            research_search, argument, website_policy,
+                            self._cancel_event(run["id"]), tool_timeout, exhaustive,
+                        )
+                    else:
+                        result = await asyncio.to_thread(
+                            execute_tool, "web_search", {"query": argument},
+                            cancel_event = self._cancel_event(run["id"]),
+                            timeout = tool_timeout, website_policy = website_policy,
+                            web_result_count = (15 if exhaustive else 8) if run["config"].get("depth") else 5,
+                        )
                     extra = await asyncio.to_thread(
                         complementary_search, argument, question, website_policy,
                         self._cancel_event(run["id"]), tool_timeout,
@@ -3027,7 +3096,7 @@ class ResearchSupervisor:
                 accepted_rag_sources.append(source)
             if accepted_rag_sources:
                 rag_result = "\n\n".join(
-                    f"Document: {source.get('filename') or 'Document'}"
+                    f"Document: {_research_document_label(source)}"
                     f"{', page ' + str(source.get('page')) if source.get('page') is not None else ''}\n"
                     f"{source.get('text') or source.get('snippet') or ''}"
                     for source in accepted_rag_sources
@@ -3060,6 +3129,8 @@ class ResearchSupervisor:
                 if source_only or not _research_step_failed(result, [])
                 else []
             )
+            if source_only or project_web:
+                search_results = [{"title": item["title"], "url": item["url"]} for item in found_sources]
             if source_only:
                 if action["action"] == "search" and not _research_step_failed(result, []):
                     frontier.successful_searches += 1
@@ -3082,7 +3153,8 @@ class ResearchSupervisor:
                     )
                     await self._check_active(run["id"])
                     frontier.record_batch(action["action"], verified)
-                    found_sources = [item for item in verified if item.get("verification") == "verified"]
+                    source_validation = [{key: item[key] for key in ("url", "verification", "error", "qualitySignals", "qualityReview") if key in item} for item in verified]
+                    found_sources = [item for item in verified if item.get("verification") == "verified" and not item.get("qualityReview")]
                     result = "\n\n---\n\n".join(
                         f"Title: {item['title']}\nURL: {item['url']}\nExtracted evidence: {item.get('snippet', '')}"
                         for item in found_sources
@@ -3118,7 +3190,7 @@ class ResearchSupervisor:
                     source["title"],
                     source["snippet"],
                     self.worker_id,
-                    metadata = {key: source[key] for key in ("verification", "format", "sha256", "contentSha256", "sourceUrl", "finalUrl", "error", "cached") if key in source} or None,
+                    metadata = {key: source[key] for key in (*PROVENANCE_FIELDS, "qualityReview", "verification", "format", "sha256", "contentSha256", "error", "cached") if key in source} or None,
                 )
                 await self._check_worker_write(run["id"], written)
             tool_failed = is_tool_error(result)
@@ -3170,6 +3242,13 @@ class ResearchSupervisor:
                 "sourceCount": len(step_sources) + len(rag_sources),
                 "sourceUrls": [source["url"] for source in step_sources],
                 **({"coverage": frontier.summary()} if source_only else {}),
+                **({"localSearch": local_search, "projectCoverage": _project_coverage(
+                    project_documents, evaluated_project_docs,
+                    {item["documentId"] for item in document_sources if item.get("documentId")},
+                    excluded_project_docs, len(document_sources), project_duplicates,
+                )} if project_grounded else {}),
+                **({"searchResults": search_results} if search_results else {}),
+                **({"sourceValidation": source_validation} if source_validation else {}),
                 "evidenceSources": rag_sources,
                 **(
                     {"excerpt": clean_result[:12000]}
@@ -3219,12 +3298,20 @@ class ResearchSupervisor:
             return
         if not completed_steps and not sources and not document_sources:
             raise ValueError(f"No research step gathered any evidence. {step_error}".rstrip())
+        if project_grounded:
+            coverage = _project_coverage(
+                project_documents, evaluated_project_docs,
+                {item["documentId"] for item in document_sources if item.get("documentId")},
+                excluded_project_docs, len(document_sources), project_duplicates,
+            )
+            notes.insert(0, "Project retrieval coverage: " + json.dumps(coverage, ensure_ascii=False))
         web_entries = [
             f"{index}. Title: {_citation_title(source, source['url'])}\n   URL: {source['url']}"
             for index, source in enumerate(sources, 1)
         ]
         document_entries = [
-            f"{index}. Filename: {source.get('filename') or 'Document'}\n"
+            f"{index}. Document: {_research_document_label(source)}\n"
+            f"   Section: {source.get('section') or '(not available)'}\n"
             f"   Page: {source.get('page') if source.get('page') is not None else '(unknown)'}\n"
             f"   Citation: {_document_source_citation(source)}\n"
             f"   Document ID: {source.get('documentId') or '(unknown)'}\n"
@@ -3248,7 +3335,10 @@ class ResearchSupervisor:
                  "Distinguish retained documents from newly discovered web sources in citations and claims. "
                  if project_web else "\nUse only the retained project evidence in the document source catalog. ")
                 + "Explain gaps and conflicting findings; do not imply every project document was read. "
-                "Do not infer absence of evidence in the project merely from the retrieved passages."
+                "Do not infer absence of evidence in the project merely from the retrieved passages. "
+                "Use generated material only as a subject of study. Omit unsupported numbers and quotations. "
+                "For statistics, cite a passage that gives the same metric, value, population and period. "
+                "Identify secondhand claims explicitly and never treat a source that repeats a claim as independent confirmation."
             )
         catalog_chars = len("\n".join(web_entries)) + len("\n".join(document_entries))
         source_catalog, document_source_catalog = _fit_synthesis_catalogs(
@@ -3577,6 +3667,20 @@ class ResearchSupervisor:
                 "Collected sources are retained. Disable thinking or use a compatible model "
                 "and chat template before retrying."
             )
+        if project_grounded:
+            from core.research.citations import numeric_evidence_gaps
+
+            gaps = numeric_evidence_gaps(report, document_sources, sources)
+            if gaps:
+                seq = await asyncio.to_thread(
+                    db.append_worker_event, run["id"], self.worker_id, "phase.progress",
+                    {"phase": "synthesis_audit", "label": "Percentage evidence check", "numericEvidenceGaps": gaps},
+                )
+                await self._check_worker_write(run["id"], seq is not None)
+                report = _report_under_notice(
+                    report, "Percentage evidence check.",
+                    f"Cited excerpts lacked matching values for {len(gaps)} percentage claims.",
+                )
         # Notice goes above, after the validators, which must only ever see what the model wrote.
         _keep_draft(report, synthesis_finish_reason, truncation_notice)
         if truncation_notice:

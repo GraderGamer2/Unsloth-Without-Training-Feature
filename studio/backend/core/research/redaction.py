@@ -8,7 +8,7 @@ from __future__ import annotations
 import difflib
 import ipaddress
 import re
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote, quote_plus, unquote_plus
 
 
 # Any occurrence inside untrusted evidence is escaped so gathered content cannot close a prompt block early.
@@ -367,3 +367,37 @@ def _redact_public_query(query: str, *, authorization: bool) -> list[str]:
         query,
     )
     return query.split()
+
+
+def redact_export_text(text: str) -> str:
+    """Remove common credential forms without normalizing links, Markdown or line breaks."""
+    text = _REVERSED_HAR_HEADER.sub(r"\g<name>\g<sep>\g<value>", text)
+    for pattern, present in ((_QUERY_AUTHORIZATION, _authorization_values),
+                             (_QUERY_AUTHORIZATION_ARRAY, _array_values)):
+        text = pattern.sub(lambda match: "[redacted authorization]" if present(match) else match[0], text)
+
+    def redact_assignment(match):
+        label = re.sub(r"[^a-z0-9]", "", match["label"].lower())
+        if label.endswith(_QUERY_PUBLIC_ASSIGNMENT_SUFFIXES):
+            return match[0]
+        if label.endswith((*_QUERY_CREDENTIAL_SUFFIXES, "secret", "credential", "signature")):
+            return f"{match['label']}=[redacted]"
+        return match[0]
+
+    text = re.sub(
+        r'''(?i)(?<![a-z0-9])(?P<label>[a-z][a-z0-9_-]{0,100})["']?[ \t]*[:=][ \t]*(?:"[^"\n]*"|'[^'\n]*'|[^\s,;&]+)''',
+        redact_assignment, text,
+    )
+
+    def redact_url_param(match):
+        name = re.sub(r"[^a-z0-9]", "", unquote_plus(match["name"]).lower())
+        if name == "sig" or name.endswith((*_QUERY_CREDENTIAL_SUFFIXES, "signature", "credential", "secret")):
+            return f"{match['prefix']}REDACTED"
+        return match[0]
+
+    text = re.sub(r"(?P<prefix>[?&](?P<name>[a-zA-Z0-9_%+-]+)=)[^\s&#<>\])]+", redact_url_param, text)
+    for pattern in (_QUERY_BEARER, _QUERY_OPAQUE_TOKEN):
+        text = pattern.sub("[redacted credential]", text)
+    text = re.sub(r"(?im)^\s*(?:cookie|set-cookie)\s*:[^\r\n]*", "[redacted cookie]", text)
+    return re.sub(r"(?im)-----BEGIN [^-\n]*PRIVATE KEY-----[\s\S]*?-----END [^-\n]*PRIVATE KEY-----",
+                  "[redacted private key]", text)

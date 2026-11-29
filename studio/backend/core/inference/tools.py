@@ -15323,6 +15323,7 @@ def execute_tool(
     mcp_image = None,
     started_read: "StartedUrlRead | None" = None,
     python_analyses: "PythonCallAnalyses | None" = None,
+    web_result_count: int = 5,
 ) -> str:
     """Runs a tool by name; disable_sandbox skips python/terminal checks, blocklist and caps (secrets stay stripped); tool_execution_mode full is refused here."""
     from state.tool_policy import require_tool_access
@@ -15620,6 +15621,7 @@ def execute_tool(
         return _fit_result_to_room(
             _web_search(
                 query,
+                max_results = web_result_count,
                 url = url or None,
                 timeout = effective_timeout,
                 cancel_event = cancel_event,
@@ -18539,6 +18541,8 @@ def _download_page(
     allowed, reason, _hostname = check_url_access(url, website_policy)
     if not allowed:
         return reason
+    if re.fullmatch(r"web-[0-9a-f]{10}\.(?:html?|pdf|md|txt|docx?|xlsx?|pptx?)", _hostname or "", re.I):
+        return "Error: That identifier refers to a stored source file. Use the URL from the knowledge-base result."
     policy_kwargs = {"website_policy": website_policy} if website_policy is not None else {}
     readme_api_url = _github_repo_readme_api_url(url)
     if readme_api_url:

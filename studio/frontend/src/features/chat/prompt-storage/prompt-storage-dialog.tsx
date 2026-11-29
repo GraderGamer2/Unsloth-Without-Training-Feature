@@ -776,6 +776,7 @@ async function saveConversationAsProjectSource(
   }
   const saved = await saveMarkdownAsProjectSource(projectId, markdown, title, {
     quiet: true,
+    origin: "chat_transcript",
   });
   return saved ? "saved" : "failed";
 }

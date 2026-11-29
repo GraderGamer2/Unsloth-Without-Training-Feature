@@ -2,7 +2,7 @@
 // Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
 
 import { toast } from "@/lib/toast";
-import { type IndexJob, terminalJobStatus } from "../types/rag";
+import { type IndexJob, type SavedChatOrigin, terminalJobStatus } from "../types/rag";
 import {
   announceProjectSourcesUpdated,
   getJob,
@@ -92,14 +92,14 @@ export async function saveMarkdownAsProjectSource(
   projectId: string,
   markdown: string,
   title: string,
-  options: { quiet?: boolean } = {},
+  options: { quiet?: boolean; origin?: SavedChatOrigin } = {},
 ): Promise<boolean> {
   const filename = projectSourceFileName(title);
   const file = new File([markdown], filename, { type: "text/markdown" });
   // Invalidate before and after the upload: a chat sent mid-upload must not cache "no sources".
   invalidateProjectSources(projectId);
   try {
-    const result = await uploadProjectDocument(projectId, file);
+    const result = await uploadProjectDocument(projectId, file, undefined, undefined, options.origin ?? "assistant_reply");
     if (!options.quiet) toast.success("Saved to project sources.");
     void watchIngestion(projectId, result.jobId, result.filename || filename);
     return true;

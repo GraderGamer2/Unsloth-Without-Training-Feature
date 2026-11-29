@@ -530,12 +530,14 @@ def get_run(run_id: str, owner_subject: str | None = None) -> dict | None:
             for r in conn.execute(
                 "SELECT id, step_position AS stepPosition, document_id AS documentId, "
                 "chunk_id AS chunkId, filename, page, score, snippet, "
-                "COALESCE(kind, 'knowledge_base') AS kind, "
+                "COALESCE(kind, 'knowledge_base') AS kind, metadata_json AS metadataJson, "
                 "fetched_at AS fetchedAt FROM research_document_sources "
                 "WHERE run_id = ? ORDER BY id",
                 (run_id,),
             ).fetchall()
         ]
+        for source in result["documentSources"]:
+            source.update(_loads(source.pop("metadataJson"), {}))
         return result
     finally:
         conn.close()
@@ -1382,11 +1384,14 @@ def upsert_document_source(
     source: dict[str, Any],
     worker_id: str | None = None,
 ) -> bool:
+    from core.rag.source_quality import PROVENANCE_FIELDS
+
     filename = str(source.get("filename") or "Document")[:500]
     document_id = source.get("documentId")
     chunk_id = source.get("chunkId")
     page = source.get("page")
     source_key = str(chunk_id or f"{document_id or filename}:{page or ''}")[:1000]
+    metadata = {key: source[key] for key in (*PROVENANCE_FIELDS, "section") if key in source}
     conn = get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -1402,13 +1407,13 @@ def upsert_document_source(
         conn.execute(
             """INSERT INTO research_document_sources
                (run_id, step_position, source_key, document_id, chunk_id, filename,
-                page, score, snippet, fetched_at, kind)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                page, score, snippet, fetched_at, kind, metadata_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(run_id, source_key) DO UPDATE SET
                step_position=excluded.step_position, document_id=excluded.document_id,
                chunk_id=excluded.chunk_id, filename=excluded.filename, page=excluded.page,
                score=excluded.score, snippet=excluded.snippet, fetched_at=excluded.fetched_at,
-               kind=excluded.kind""",
+               kind=excluded.kind, metadata_json=COALESCE(excluded.metadata_json,research_document_sources.metadata_json)""",
             (
                 run_id,
                 position,
@@ -1421,6 +1426,7 @@ def upsert_document_source(
                 str(source.get("text") or source.get("snippet") or "")[:4000],
                 fetched_at,
                 "mcp" if source.get("kind") == "mcp" else None,
+                json.dumps(metadata, ensure_ascii = False) if metadata else None,
             ),
         )
         conn.commit()
@@ -1436,14 +1442,18 @@ def list_events(
     run_id: str,
     after: int = 0,
     limit: int = 1000,
+    *,
+    include_output_deltas: bool = True,
 ) -> list[dict]:
     conn = get_connection()
     try:
         rows = conn.execute(
             """SELECT seq, event_type, data_json, created_at
                FROM research_events
-               WHERE run_id=? AND seq>? ORDER BY seq LIMIT ?""",
-            (run_id, after, limit),
+               WHERE run_id=? AND seq>?
+               AND (? OR event_type NOT IN ('reasoning.updated', 'report.updated'))
+               ORDER BY seq LIMIT ?""",
+            (run_id, after, include_output_deltas, limit),
         ).fetchall()
         return [
             {

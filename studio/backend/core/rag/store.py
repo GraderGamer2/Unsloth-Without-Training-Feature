@@ -1068,8 +1068,8 @@ def chunks_by_id(conn: sqlite3.Connection, ids) -> dict:
     placeholders = ",".join("?" * len(ids))
     rows = conn.execute(
         f"SELECT c.id, c.text, c.document_id, c.chunk_index, c.page_number, "
-        f"c.source_page_index, d.filename, d.archive_ordinal, d.created_at, "
-        f"d.rowid AS document_rowid "
+        f"c.source_page_index, d.filename, "
+        f"d.source_metadata, d.archive_ordinal, d.created_at, d.rowid AS document_rowid "
         f"FROM chunks c JOIN documents d ON d.id=c.document_id "
         f"WHERE c.id IN ({placeholders}) AND NOT EXISTS "
         f"(SELECT 1 FROM linked_folder_retired_scopes r WHERE r.scope=d.scope) "
@@ -1078,6 +1078,22 @@ def chunks_by_id(conn: sqlite3.Connection, ids) -> dict:
         list(ids),
     )
     return {r["id"]: r for r in rows}
+
+
+def evidence_openings(conn: sqlite3.Connection, document_ids: set[str]) -> dict[str, str]:
+    if not document_ids:
+        return {}
+    placeholders = ",".join("?" * len(document_ids))
+    rows = conn.execute(
+        f"SELECT document_id, substr(text, 1, 2400) AS text FROM chunks "
+        f"WHERE document_id IN ({placeholders}) AND chunk_index IN (0, 1) "
+        f"ORDER BY document_id, chunk_index",
+        tuple(document_ids),
+    )
+    openings: dict[str, list[str]] = {}
+    for row in rows:
+        openings.setdefault(row["document_id"], []).append(row["text"] or "")
+    return {document: "\n".join(parts) for document, parts in openings.items()}
 
 
 def all_chunks_for_scope(conn: sqlite3.Connection, scope) -> list[dict]:

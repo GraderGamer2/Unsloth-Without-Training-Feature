@@ -526,6 +526,8 @@ def test_report_text_schema_migration_is_idempotent():
         studio_db._ensure_schema(conn)
         columns = [row[1] for row in conn.execute("PRAGMA table_info(research_runs)")]
         assert columns.count("report_text") == 1
+        document_columns = [row[1] for row in conn.execute("PRAGMA table_info(research_document_sources)")]
+        assert document_columns.count("metadata_json") == 1
     finally:
         conn.close()
 
@@ -561,6 +563,74 @@ def test_schema_and_state_transitions(research_home):
         "research_document_sources",
         "research_events",
     }
+
+
+@pytest.mark.parametrize("web_enabled", [False, True])
+def test_project_report_trace_keeps_provenance_and_web_consent(research_home, monkeypatch, web_enabled):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from core import research_runs as worker
+    from core.rag import tool
+    from core.research import discovery
+    from routes import research_runs as routes
+
+    research_db.create_run(
+        run_id="run-1", owner_subject="alice", thread_id="thread-1", user_message_id="user-1",
+        assistant_message_id="assistant-1",
+        config={"model": "local-model", "inferenceRequest": {"model": "local-model"},
+                "projectGrounded": True, "projectWebEnabled": web_enabled, "depth": "deep",
+                "ragScope": {"project_id": "project"},
+                "budgets": {"maxSteps": 5, "maxSources": 10, "modelTimeoutSeconds": 30, "toolTimeoutSeconds": 10}},
+    )
+    plan = research_db.set_plan("run-1", {"title": "Review sample", "steps": [
+        {"title": "Inspect the sample", "query": "public survey study"},
+    ]})
+    research_db.approve("run-1", plan["planRevision"], plan["planHash"])
+    candidates = [
+        {"chunkId": "paper:0", "documentId": "paper", "filename": "article.html", "title": "Study report",
+         "text": "75% of the 120 respondents reported the effect.", "sourceUrl": "https://example.test/paper"},
+        {"chunkId": "reply:0", "documentId": "reply", "filename": "reply.md", "origin": "assistant_reply",
+         "text": "70% reported the effect, according to a generated reply."},
+    ]
+    monkeypatch.setattr(tool, "search_knowledge_base_with_sources", lambda **kw: ("", candidates))
+    monkeypatch.setattr(discovery, "legacy_interstitial_documents", lambda project: set())
+    monkeypatch.setattr(discovery, "retained_documents", lambda project: [
+        {"id": doc, "status": "completed", "num_chunks": 1} for doc in ("paper", "reply")
+    ] if project else [])
+    queries = []
+
+    def search(query, *args):
+        queries.append(query)
+        return "Title: Follow-up\nURL: https://example.test/follow-up\nSnippet: Additional methods"
+
+    monkeypatch.setattr(discovery, "research_search", search)
+    monkeypatch.setattr(discovery, "complementary_search", lambda *args: "")
+    monkeypatch.setattr(discovery.DiscoveryFrontier, "verify", lambda self, candidates, *args, **kw: [
+        {**item, "verification": "verified", "sourceUrl": item["url"]} for item in candidates
+    ])
+    supervisor = worker.ResearchSupervisor(SimpleNamespace(state=SimpleNamespace(server_port=1)))
+
+    async def complete(run, messages, **kwargs):
+        if kwargs.get("phase") == "synthesis":
+            return "## Findings\n\nThe result was 70% [Document: article.html].", "", "stop", None
+        return "{}", "", "stop", None
+
+    monkeypatch.setattr(supervisor, "_stream_completion", complete)
+    asyncio.run(supervisor._process(research_db.claim_next(supervisor.worker_id)))
+    actual = research_db.get_run("run-1")
+    assert actual["status"] == "completed"
+    assert queries == (["public survey study"] if web_enabled else [])
+    assert [item["documentId"] for item in actual["documentSources"]] == ["paper"]
+    assert actual["documentSources"][0]["sourceUrl"] == "https://example.test/paper"
+    assert "Percentage evidence check" in actual["report"]
+    export = routes.export_research_run("run-1", current_subject="alice", no_credential=False)
+    assert export["run"]["settings"]["projectWebEnabled"] is web_enabled
+    assert export["documentSources"][0]["sourceUrl"] == "https://example.test/paper"
+    assert export["steps"][-1]["result"]["projectCoverage"]["documentsContributingEvidence"] == 1
+    assert any(entry["data"].get("numericEvidenceGaps") for entry in export["activity"])
+    with pytest.raises(HTTPException) as denied:
+        routes.export_research_run("run-1", current_subject="bob", no_credential=False)
+    assert denied.value.status_code == 404
 
 
 def test_owner_scoped_claim_schema_migrates_to_global(tmp_path, monkeypatch):

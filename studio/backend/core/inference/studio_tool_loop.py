@@ -1650,6 +1650,7 @@ async def _stream_with_studio_tools(
         deduplicate_tool_calls = policy.deduplicate_tool_calls is not False,
         session_id = session_id,
         thread_id = thread_id,
+        deduplicate_project_evidence = bool((rag_scope or {}).get("project_id")),
     )
     tool_hint = ", ".join(sorted(allowed_tool_names))
     reprompts = 0

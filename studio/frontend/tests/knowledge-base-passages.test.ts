@@ -33,6 +33,7 @@ const { KnowledgeBasePassages } = loadWithStubs<typeof PassagesModule>(
     "./citation-utils": citationUtils,
     "@/features/chat": { attachmentFileKind },
     "@/lib/file-icon": { FileGlyph: () => null },
+    "@/lib/open-link": { openExternalLink: () => {} },
     // Marks where each passage opens, so the markup shows the document and page it was given.
     "@/features/rag": {
       RagDocumentTrigger: ({
@@ -62,6 +63,20 @@ const SCOPE =
   "This handbook sets out how the Authority samples and tests drinking water.";
 const searchResult = (rows: unknown[]) =>
   `<chunk id="1">…</chunk>\n__RAG_SOURCES__:${JSON.stringify(rows)}`;
+
+test("retrieved HTML exposes its original URL and section in the passage", () => {
+  const citations = parseCitations(searchResult([{
+    chunkId: "a:1", documentId: "a", filename: "paper [web-1234567890].html",
+    title: "Original paper", text: "Main text", sourceUrl: "https://example.test/paper",
+    section: "Results", doi: "10.98765/42",
+  }]));
+  assert.equal(citations[0]?.title, "Original paper");
+  const view = renderToStaticMarkup(React.createElement(KnowledgeBasePassages, { citations }));
+  assert.match(view, /title="https:\/\/example\.test\/paper"/);
+  assert.match(view, /Open original source/);
+  assert.match(view, /Results/);
+  assert.match(view, /DOI 10\.98765\/42/);
+});
 const SEARCH = searchResult([
   {
     citationId: 1,

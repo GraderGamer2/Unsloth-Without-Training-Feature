@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import type { SourceProvenance } from "@/features/rag/types/rag";
+
 export type ResearchRunStatus =
   | "planning"
   | "awaiting_approval"
@@ -30,7 +32,7 @@ export interface ResearchPlan {
   steps: ResearchPlanStep[];
 }
 
-export interface ResearchEvidenceSource {
+export interface ResearchEvidenceSource extends SourceProvenance {
   kind: "knowledge_base" | "mcp";
   chunkId?: string | null;
   documentId?: string | null;
@@ -38,6 +40,7 @@ export interface ResearchEvidenceSource {
   page?: number | null;
   score?: number | null;
   snippet?: string;
+  section?: string;
 }
 
 export interface ResearchStepResult {
@@ -46,6 +49,14 @@ export interface ResearchStepResult {
   sourceCount?: number;
   sourceUrls?: string[];
   coverage?: { downloaded: number; skippedExisting: number; distinctDomains: number; uncoveredTerms: string[]; stopReason?: string };
+  projectCoverage?: {
+    retainedDocuments: number;
+    indexedDocuments: number;
+    documentsMatchedByRetrieval: number;
+    documentsContributingEvidence: number;
+    uniquePassages: number;
+    duplicatesSkipped: number;
+  };
   evidenceSources?: ResearchEvidenceSource[];
   excerpt?: string;
   error?: string;
@@ -62,7 +73,7 @@ export interface ResearchStepSnapshot extends ResearchPlanStep {
 
 export type ResearchDepth = "deep" | "exhaustive";
 
-export interface ResearchSource {
+export interface ResearchSource extends SourceProvenance {
   id?: string | number;
   stepPosition?: number | null;
   title: string;
@@ -73,6 +84,7 @@ export interface ResearchSource {
   format?: string;
   cached?: boolean;
   error?: string;
+  qualityReview?: boolean;
 }
 
 export interface ResearchDocumentSource extends ResearchEvidenceSource {

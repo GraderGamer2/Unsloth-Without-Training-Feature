@@ -12,6 +12,7 @@ from unittest.mock import patch
 from urllib.parse import urldefrag
 
 BACKEND = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BACKEND))
 spec = importlib.util.spec_from_file_location("temporary_sources", BACKEND / "core/research/temporary_sources.py")
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
@@ -85,7 +86,7 @@ class DiscoveryCoverageTests(unittest.TestCase):
         self.assertEqual(len(frontier.pending), 1)
         next_action = frontier.next_action(first, [], set(), {"query1", "query2"})
         self.assertEqual(next_action["url"], "https://example.org/paper.pdf")
-        frontier.record_batch("search", [{"url": "https://example.org/paper.pdf", "title": "Forest", "snippet": "forest", "verification": "downloaded"}])
+        frontier.record_batch("search", [{"url": "https://example.org/paper.pdf", "title": "Forest", "snippet": "forest", "verification": "verified"}])
         self.assertEqual(frontier.summary()["downloaded"], 1)
         self.assertIn("water", frontier.summary()["uncoveredTerms"])
         self.assertTrue(frontier.followups)
@@ -98,13 +99,15 @@ class DiscoveryCoverageTests(unittest.TestCase):
         self.assertIn("https://example.org/hug.jpg", {item["url"] for item in images})
 
     def test_evidence_diversity_and_deduplication(self):
+        from core.rag.source_quality import select_evidence
+
         def hit(chunk, doc, text):
             return {"chunkId": chunk, "documentId": doc, "text": text}
         old = [{"chunkId": "1", "documentId": "a", "snippet": "Repeated passage"}]
         candidates = [hit("1", "a", "Repeated passage"), hit("2", "a", "Another passage"),
                       hit("3", "b", "New document"), hit("4", "c", "Repeated passage"),
                       hit("5", "d", "Independent evidence")]
-        chosen = self.discovery["select_project_evidence"](candidates, old, 3)
+        chosen = select_evidence(candidates, old, 3)
         self.assertEqual([item["chunkId"] for item in chosen], ["3", "5", "2"])
 
     def test_project_web_queries_require_opt_in_and_approved_plan(self):
@@ -123,6 +126,74 @@ class DiscoveryCoverageTests(unittest.TestCase):
             "best_oa_location": {"is_oa": True, "pdf_url": "https://example.org/paper.pdf",
                                  "landing_page_url": "https://blocked.org/landing"}}, {})
         self.assertEqual([item["url"] for item in found], ["https://example.org/paper.pdf"])
+
+
+class EvidenceQualityTests(unittest.TestCase):
+    def test_meta_provenance_and_observable_quality(self):
+        from core.rag.source_quality import assess_web_page, evidence_priority
+
+        published = assess_web_page(
+            '<title>Publisher</title><meta name="citation_title" content="Learning across cultures">'
+            '<meta name="citation_author" content="First Author">'
+            '<meta name="citation_author" content="Second Author">'
+            '<meta name="citation_journal_title" content="Journal">'
+            '<meta name="citation_publication_date" content="2025-07-16">'
+            '<meta name="citation_doi" content="10.98765/1234">'
+            '<link rel="canonical" href="/actual">',
+            "A substantial article on cultures. " * 12,
+            "https://example.org/article", "Search title",
+        )
+        self.assertEqual(published["title"], "Learning across cultures")
+        self.assertEqual(published["authors"], ["First Author", "Second Author"])
+        self.assertEqual(published["canonicalUrl"], "https://example.org/actual")
+        self.assertEqual(published["doi"], "10.98765/1234")
+        self.assertNotIn("peerReviewed", published)
+        disclosed = assess_web_page("<title>Generated page</title>", "AI generated Llama-4\nAn article",
+                                    "https://example.org/blog/article", "Article")
+        self.assertIn("explicit_ai_disclosure", disclosed["qualitySignals"])
+        self.assertEqual(evidence_priority(disclosed, "culture"), 2)
+        self.assertEqual(evidence_priority(disclosed, "compare this AI-generated article"), 0)
+        legitimate = assess_web_page("<title>A policy on AI</title>",
+                                     "This report evaluates AI-generated content in the classroom. " * 10,
+                                     "https://example.org/policy", "Policy")
+        self.assertNotIn("explicit_ai_disclosure", legitimate["qualitySignals"])
+
+    def test_near_copies_and_generated_material(self):
+        from core.rag.source_quality import select_evidence
+
+        original = " ".join(f"word{index}" for index in range(80))
+        previous = [{"chunkId": "first", "documentId": "study", "snippet": original}]
+        candidates = [
+            {"chunkId": "copy", "documentId": "mirror", "text": "Introduction " + original + " conclusion"},
+            {"chunkId": "reply", "documentId": "reply", "text": "An AI report says another thing.", "origin": "assistant_reply"},
+            {"chunkId": "data", "documentId": "study2", "text": "An independent dataset adds context."},
+        ]
+        stats = {}
+        found = select_evidence(candidates, previous, 3, "study findings", exclude_generated=True, stats=stats)
+        self.assertEqual([row["chunkId"] for row in found], ["data"])
+        self.assertEqual(stats, {"duplicatesSkipped": 1, "generatedExcluded": ["reply"]})
+
+    def test_research_export_uses_allowlists_and_redacts(self):
+        from core.research.export import research_export
+
+        run = {
+            "id": "run", "status": "completed",
+            "config": {"depth": "exhaustive", "projectWebEnabled": False,
+                       "inferenceRequest": {"model": "local", "apiKey": "unlistedsecret"}},
+            "report": "Authorization: Bearer credential1234\n\nPassage found.",
+            "sources": [{"url": "https://example.org/paper?q=methods&X-Amz-Signature=signature1234"}],
+            "documentSources": [{"documentId": "doc", "sourceUrl": "https://example.org/paper", "snippet": "Private evidence."}],
+        }
+        events = [{"seq": 1, "type": "step.failed", "data": {"error": '"apiKey": "api-key-in-error"'}}]
+        exported = research_export(run, "Source verification", events, include_evidence=True)
+        text = str(exported)
+        for secret in ("unlistedsecret", "credential1234", "signature1234", "api-key-in-error"):
+            self.assertNotIn(secret, text)
+        self.assertIn("Passage found.", text)
+        self.assertIn("q=methods", text)
+        lightweight = research_export(run, "Source verification", None, include_evidence=False)
+        self.assertNotIn("documentSources", lightweight)
+        self.assertNotIn("activity", lightweight)
 
 
 class ChallengePageTests(unittest.TestCase):

@@ -355,6 +355,44 @@ def _validate_report_document_sources(report: str, sources: list[dict]) -> str:
     return _restore_placeholders(validated, placeholders)
 
 
+_PERCENTAGE = re.compile(r"(?<![\w.])(\d+(?:[.,]\d+)?)\s*(?:%|percent\b|persen\b)", re.I)
+
+
+def numeric_evidence_gaps(report: str, documents: list[dict], web_sources: list[dict]) -> list[dict]:
+    """Flag percentages whose nearby citations lack the stated value in independent excerpts."""
+    from decimal import Decimal
+    from core.rag.source_quality import generated_evidence
+
+    def percentages(text):
+        return {Decimal(match[1].replace(",", ".")) for match in _PERCENTAGE.finditer(text)}
+
+    if not _PERCENTAGE.search(report):
+        return []
+    citations = {}
+    for source in documents:
+        if generated_evidence(source) or source.get("kind") == "mcp":
+            continue
+        values = percentages(source.get("snippet") or source.get("text") or "")
+        for citation in _allowed_document_citations([source]):
+            citations.setdefault(citation, set()).update(values)
+    urls = {source["url"]: percentages(source.get("snippet") or "") for source in web_sources
+            if source.get("url") and source.get("verification") == "verified" and not generated_evidence(source)}
+    masked = _mask_code(report, {})
+    gaps = []
+    for paragraph in re.split(r"\n\s*\n", masked):
+        if not _PERCENTAGE.search(paragraph):
+            continue
+        cited = set()
+        for match in _DOCUMENT_CITATION.finditer(paragraph):
+            cited.update(citations.get(match[0], ()))
+        for match in _RAW_URL.finditer(paragraph):
+            cited.update(urls.get(_trim_url_tail(match[0].rstrip(">")), ()))
+        prose = _RAW_URL.sub("", _DOCUMENT_CITATION.sub("", paragraph))
+        for value in sorted(percentages(prose) - cited):
+            gaps.append({"value": f"{value}%", "excerpt": _PLACEHOLDER.sub("", " ".join(paragraph.split()))[:350]})
+    return gaps
+
+
 def _validate_report(report: str, sources: list[dict], document_sources: list[dict]) -> str:
     # Mask once: removing a URL-only line may split a paragraph and turn an indented citation into code.
     placeholders: dict[str, str] = {}

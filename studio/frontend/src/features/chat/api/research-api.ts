@@ -104,6 +104,19 @@ export async function getResearchRun(
   );
 }
 
+export async function fetchResearchExport(
+  id: string,
+  evidence: boolean,
+  activity: boolean,
+): Promise<Record<string, unknown>> {
+  const query = new URLSearchParams({
+    include_evidence: String(evidence), include_activity: String(activity),
+  });
+  const response = await authFetch(`/api/chat/research-runs/${encodeURIComponent(id)}/export?${query}`);
+  if (!response.ok) return json(response);
+  return response.json();
+}
+
 export async function getResearchThreadState(
   threadId: string,
 ): Promise<{ activeRun: ResearchRun | null; hasRun: boolean }> {

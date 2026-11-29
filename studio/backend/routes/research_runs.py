@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
-from auth.authentication import get_current_subject
+from auth.authentication import get_current_subject, request_admitted_without_credential
 from core.inference.message_content import message_text_with_pastes
 from core.inference.web_access_policy import normalize_website_policy
 from storage import research_runs_db as db
@@ -668,6 +668,38 @@ def active_research_runs(
 @router.get("/{run_id}")
 def get_research_run(run_id: str, current_subject: str = Depends(get_current_subject)):
     return _require_run(run_id, current_subject)
+
+
+@router.get("/{run_id}/export")
+def export_research_run(
+    run_id: str, include_evidence: bool = True, include_activity: bool = True,
+    current_subject: str = Depends(get_current_subject),
+    no_credential: bool = Depends(request_admitted_without_credential),
+):
+    from core.research.export import research_export
+
+    if no_credential is True:
+        raise HTTPException(status_code = 403, detail = "Export requires a signed-in session")
+    run = _require_run(run_id, current_subject)
+    if run.get("ownerSubject") != current_subject:
+        raise HTTPException(status_code = 404, detail = "Research run not found")
+    if run["status"] not in {"completed", "failed", "cancelled"}:
+        raise HTTPException(status_code = 409, detail = "Export is available when this research run ends")
+    question = str((run.get("config") or {}).get("question") or "").strip()
+    if not question and run.get("threadId"):
+        message = get_chat_message(run["threadId"], run["userMessageId"])
+        question = message_text_with_pastes(message) if message else ""
+    events = None
+    if include_activity:
+        events = []
+        cursor = 0
+        while cursor < run["lastEventSeq"]:
+            page = db.list_events(run_id, cursor, include_output_deltas = False)
+            if not page:
+                break
+            events.extend(event for event in page if event["seq"] <= run["lastEventSeq"])
+            cursor = page[-1]["seq"]
+    return research_export(run, question, events, include_evidence = include_evidence)
 
 
 @router.put("/{run_id}/plan")

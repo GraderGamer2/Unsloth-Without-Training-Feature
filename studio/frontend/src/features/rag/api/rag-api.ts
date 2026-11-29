@@ -18,6 +18,8 @@ import type {
   RagDocument,
   ReembedJob,
   ReembedStatus,
+  SavedChatOrigin,
+  SourceProvenance,
   UploadedDocument,
 } from "../types/rag";
 import { noteRagAvailability, noteRagResponse } from "./rag-availability";
@@ -76,12 +78,14 @@ async function ragUpload(
   source: UploadSource,
   ocr?: boolean,
   caption?: boolean,
+  sourceOrigin?: SavedChatOrigin,
 ): Promise<DocumentUploadResult> {
   const form = new FormData();
   if (source instanceof File) form.append("file", source);
   else form.append("nativePathLease", source.nativePathLease);
   if (ocr !== undefined) form.append("ocr", String(ocr));
   if (caption !== undefined) form.append("caption", String(caption));
+  if (sourceOrigin) form.append("sourceOrigin", sourceOrigin);
   // No Content-Type: let the browser set the multipart boundary.
   const response = await authFetch(`${RAG_BASE}${path}`, {
     method: "POST",
@@ -245,12 +249,14 @@ export function uploadProjectDocument(
   file: UploadSource,
   ocr?: boolean,
   caption?: boolean,
+  sourceOrigin?: SavedChatOrigin,
 ): Promise<DocumentUploadResult> {
   return ragUpload(
     `/projects/${encodeURIComponent(projectId)}/documents`,
     file,
     ocr,
     caption,
+    sourceOrigin,
   );
 }
 
@@ -813,10 +819,10 @@ export async function retryProjectResearchDocument(projectId: string, documentId
 }
 
 export async function getProjectDocumentExportUrl(projectId: string, documentId: string): Promise<{
-  url: string; filename: string; representation: string; sourceUrl: string | null;
+  url: string; filename: string; representation: string; sourceUrl: string | null; provenance?: SourceProvenance;
 }> {
   const data = await ragRequest<{
-    url: string; filename: string; representation: string; sourceUrl: string | null;
+    url: string; filename: string; representation: string; sourceUrl: string | null; provenance?: SourceProvenance;
   }>(`/projects/${encodeURIComponent(projectId)}/documents/${encodeURIComponent(documentId)}/export-url`);
   return { ...data, url: apiUrl(data.url) };
 }

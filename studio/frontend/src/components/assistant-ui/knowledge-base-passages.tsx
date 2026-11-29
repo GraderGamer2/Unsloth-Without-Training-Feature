@@ -6,6 +6,7 @@
 import { attachmentFileKind } from "@/features/chat";
 import { RagDocumentTrigger } from "@/features/rag";
 import { FileGlyph } from "@/lib/file-icon";
+import { openExternalLink } from "@/lib/open-link";
 import { useMemo, useState } from "react";
 import {
   type Citation,
@@ -35,6 +36,7 @@ function PassageItem({
   const code = attachmentFileKind(citation.filename, undefined) === "code";
   const [expanded, setExpanded] = useState(false);
   const location = citation.page != null ? `p.${citation.page}` : null;
+  const sourceUrl = citation.sourceUrl;
 
   return (
     <li
@@ -51,8 +53,8 @@ function PassageItem({
         {showFilename ? (
           <span className="flex min-w-0 items-center gap-1 font-medium text-foreground">
             <FileGlyph className="size-3 shrink-0" />
-            <span className="truncate" title={citation.filename}>
-              {citation.filename}
+            <span className="truncate" title={citation.title || citation.filename}>
+              {citation.title || citation.filename}
             </span>
           </span>
         ) : null}
@@ -73,6 +75,12 @@ function PassageItem({
           <span className="shrink-0">{location}</span>
         ) : null}
       </div>
+      {(citation.section || citation.doi || sourceUrl) && <div className="flex flex-wrap gap-2 text-xs">
+        {citation.section && <span>{citation.section}</span>}
+        {citation.doi && <span>DOI {citation.doi}</span>}
+        {sourceUrl && /^https?:\/\//i.test(sourceUrl) && <button type="button" title={sourceUrl}
+          className="underline-offset-2 hover:underline" onClick={() => openExternalLink(sourceUrl)}>Open original source</button>}
+      </div>}
       <p
         className={`whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground/90 ${
           code ? "font-mono" : ""

@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type * as ChipModule from "../src/features/rag/components/document-status-chip.tsx";
 import type * as SourceChipModule from "../src/features/rag/components/project-source-chip.tsx";
 import * as sourceFolderCopy from "../src/features/rag/components/source-folder-copy.ts";
+import * as ragTypes from "../src/features/rag/types/rag.ts";
 import { type StubElement, loadWithStubs, stubJsxRuntime } from "./helpers/module-stubs.ts";
 
 const Nothing = () => null;
@@ -42,15 +43,19 @@ const { ProjectSourceChip } = loadWithStubs<typeof SourceChipModule>(
     "react/jsx-runtime": stubJsxRuntime(),
     "./document-status-chip": chip,
     "./rag-document-trigger": { RagDocumentTrigger },
+    "../types/rag": ragTypes,
   },
 );
 
-function chipProps(doc: Record<string, unknown>): Record<string, unknown> {
+function chipProps(doc: Record<string, unknown>, actions: { onRemove?: () => void; onRetry?: () => void } = {}): Record<string, unknown> {
   const element = ProjectSourceChip({
     doc: doc as unknown as Parameters<typeof ProjectSourceChip>[0]["doc"],
+    ...actions,
   }) as unknown as StubElement;
-  assert.equal(element.type, chip.DocumentStatusChip);
-  return element.props;
+  const rows = element.props.children as StubElement[];
+  const status = rows.find(row => row && row.type === chip.DocumentStatusChip);
+  assert.ok(status);
+  return status.props;
 }
 
 // Every indexed source opens through the shared trigger, which picks where it shows.
@@ -83,15 +88,9 @@ test("sources still indexing, failed or optimistic stay inert", () => {
 test("remove and retry pass through to the chip unchanged", () => {
   const onRemove = () => undefined;
   const onRetry = () => undefined;
-  const element = ProjectSourceChip({
-    doc: { id: "doc-4", filename: "notes.md", status: "failed" } as unknown as Parameters<
-      typeof ProjectSourceChip
-    >[0]["doc"],
-    onRemove,
-    onRetry,
-  }) as unknown as StubElement;
-  assert.equal(element.props.onRemove, onRemove);
-  assert.equal(element.props.onRetry, onRetry);
+  const props = chipProps({ id: "doc-4", filename: "notes.md", status: "failed" }, { onRemove, onRetry });
+  assert.equal(props.onRemove, onRemove);
+  assert.equal(props.onRetry, onRetry);
 });
 
 test("the chip name is a button only when the source can be opened", () => {

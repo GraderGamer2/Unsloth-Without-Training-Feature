@@ -41461,6 +41461,7 @@ class LlamaCppBackend:
             session_id = session_id,
             thread_id = thread_id,
             loaded_mcp_tools = (mcp_match_exchange or {}).get("names", ()),
+            deduplicate_project_evidence = bool((rag_scope or {}).get("project_id")),
         )
 
         def _tool_succeeded(tool_name: str) -> bool:

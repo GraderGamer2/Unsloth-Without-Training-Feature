@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { toast } from "@/lib/toast";
 import { useEffect, useRef, useState } from "react";
 import { getProjectDocumentExportUrl } from "../api/rag-api";
-import type { RagDocument } from "../types/rag";
+import type { RagDocument, SourceProvenance } from "../types/rag";
 
 interface ExportEntry {
   documentId: string;
@@ -14,6 +14,7 @@ interface ExportEntry {
   error?: string;
   extraction?: string | null;
   extractionWarning?: string | null;
+  provenance?: SourceProvenance;
 }
 
 export function ProjectSourceExport({ projectId, documents }: {
@@ -60,6 +61,7 @@ export function ProjectSourceExport({ projectId, documents }: {
           if (cancelled.current) break;
           entry.representation = source.representation;
           entry.sourceUrl = source.sourceUrl;
+          entry.provenance = source.provenance;
           entry.exportedFilename = await invoke<string>("save_native_file_in_directory", {
             token, url: source.url, fileName: source.filename.split("/").pop() || source.filename,
           });

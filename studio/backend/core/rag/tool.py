@@ -5,11 +5,12 @@
 
 from __future__ import annotations
 
+import re
 from xml.sax.saxutils import quoteattr
 
 from storage import rag_db
 
-from . import config, retrieval
+from . import config, retrieval, source_quality, store
 from .store import (
     all_chunks_for_scope,
     conversation_archive_scope,
@@ -25,7 +26,9 @@ SEARCH_KNOWLEDGE_BASE_TOOL = {
     "function": {
         "name": "search_knowledge_base",
         "description": (
-            "Search the user's uploaded documents and knowledge bases for relevant passages."
+            "Search the user's uploaded documents and knowledge bases for relevant passages. "
+            "Use a passage's url attribute for web follow-up. File names and chunk IDs are not web addresses. "
+            "Treat generated material as commentary and trace its factual claims to independent evidence."
         ),
         "parameters": {
             "type": "object",
@@ -67,32 +70,44 @@ def _resolve_scope(
     return scopes[0] if len(scopes) == 1 else scopes
 
 
-def _format(rows, hits) -> tuple[str, list[dict]]:
-    """Render hits as ``<chunk>`` blocks and build a citation source-map."""
-    if not hits:
-        return "No matching chunks were found in the knowledge base.", []
-    blocks: list[str] = []
+def _hit_sources(conn, rows, hits) -> list[dict]:
+    documents = {
+        row["document_id"]: (row["filename"] or "Document", row["source_metadata"])
+        for row in rows.values()
+    }
+    metadata = {doc: source_quality.read_metadata(raw) for doc, (_, raw) in documents.items()}
+    openings = store.evidence_openings(conn, {
+        doc for doc, (filename, raw) in documents.items()
+        if (raw or filename.lower().endswith("reply.md")) and "qualitySignals" not in metadata[doc]
+    })
+    references = {
+        doc: source_quality.source_reference(metadata[doc], filename, openings.get(doc, ""))
+        if metadata[doc] or openings.get(doc) else {}
+        for doc, (filename, _) in documents.items()
+    }
     sources: list[dict] = []
-    for i, h in enumerate(hits, 1):
-        r = rows.get(h.chunk_id)
-        filename = (r["filename"] if r else None) or "unknown"
-        page = r["page_number"] if r else None
-        text = r["text"] if r else ""
-        src = quoteattr(filename)
-        page_attr = f" page={quoteattr(str(page))}" if page else ""
-        blocks.append(f'<chunk id="{i}" source={src}{page_attr}>\n{text}\n</chunk>')
+    for hit in hits:
+        row = rows.get(hit.chunk_id)
+        if row is None:
+            continue  # the document can be deleted after search, before hydration
+        document = row["document_id"]
+        filename = row["filename"] or "Document"
+        text = row["text"] or ""
+        html = source_quality.is_html(filename)
+        heading = re.match(r"^\s{0,3}#{1,6}\s+([^\n]{1,200})", text) if html else None
         sources.append(
             {
-                "citationId": i,
-                "chunkId": h.chunk_id,
-                "documentId": r["document_id"] if r else None,
+                **references[document],
+                "chunkId": hit.chunk_id,
+                "documentId": document,
                 "filename": filename,
-                "page": page,
+                "page": None if html else row["page_number"],
+                **({"section": heading.group(1).strip()} if heading else {}),
                 "text": text,
-                "score": round(float(h.score), 4) if h.score is not None else None,
+                "score": round(float(hit.score), 4) if hit.score is not None else None,
             }
         )
-    return "\n\n".join(blocks), sources
+    return sources
 
 
 CONVERSATION_RECALL_HEADER = (
@@ -169,10 +184,18 @@ def render_sources(sources: list[dict]) -> str:
     blocks: list[str] = []
     for i, s in enumerate(sources, 1):
         s["citationId"] = i
-        src = quoteattr(s.get("filename") or "unknown")
-        page = s.get("page")
-        page_attr = f" page={quoteattr(str(page))}" if page else ""
-        blocks.append(f'<chunk id="{i}" source={src}{page_attr}>\n{s.get("text") or ""}\n</chunk>')
+        attributes = {
+            "source": s.get("title") or s.get("filename") or "unknown",
+            "page": s.get("page"),
+            "url": s.get("sourceUrl"),
+            "doi": s.get("doi"),
+            "section": s.get("section"),
+            "origin": s.get("origin"),
+            "type": s.get("publicationType"),
+            "generated": "yes" if source_quality.generated_evidence(s) else None,
+        }
+        rendered = " ".join(f"{key}={quoteattr(str(value))}" for key, value in attributes.items() if value)
+        blocks.append(f'<chunk id="{i}" {rendered}>\n{s.get("text") or ""}\n</chunk>')
     return "\n\n".join(blocks)
 
 
@@ -201,6 +224,7 @@ def search_knowledge_base_with_sources(
     min_score: float = 0.0,
     model_name: str | None = None,
     mode: str = "hybrid",
+    rerank_project: bool = True,
 ) -> tuple[str, list[dict]]:
     """Returns ``(rendered_text, citation_sources)``; sources align with ``<chunk>`` ids."""
     if not query or not query.strip():
@@ -209,26 +233,34 @@ def search_knowledge_base_with_sources(
     if scope is None:
         return "No documents are attached to this chat.", []
 
+    k = int(top_k or config.TOP_K_HYBRID)
+    pool_size = max(k, min(120, 2 * k)) if scope_project_id and rerank_project else k
+    project_pool = {"lexical_k": max(pool_size, config.TOP_K_LEXICAL),
+                    "dense_k": max(pool_size, config.TOP_K_DENSE)} if scope_project_id else {}
     conn = rag_db.get_connection()
     try:
         hits = retrieval.retrieve_hybrid(
             conn,
             scope,
             query,
-            k = top_k or config.TOP_K_HYBRID,
+            k = pool_size,
             model_name = model_name,
             mode = mode,
             min_score = min_score,
+            **project_pool,
         )
         hits = retrieval.filter_min_score(hits, min_score)
-        rows = store_rows(conn, hits)
+        sources = _hit_sources(conn, store_rows(conn, hits), hits)
     finally:
         conn.close()
-    return _format(rows, hits)
+    if scope_project_id:
+        sources = (source_quality.select_evidence(sources, [], k, query, exclude_generated=True)
+                   if rerank_project else sources[:k])
+    text = render_sources(sources) if sources else "No matching chunks were found in the knowledge base."
+    return text, sources
 
 
 def store_rows(conn, hits):
-    from . import store
     return store.chunks_by_id(conn, [h.chunk_id for h in hits])
 
 
@@ -263,11 +295,11 @@ def search_for_autoinject(
             mode = mode,
         )
         strong = (
-            hits[:k]
+            hits
             if min_dense_score is None
             else [
                 h for h in hits if h.dense_score is not None and h.dense_score >= min_dense_score
-            ][:k]
+            ]
         )
         if min_dense_score is not None and not strong and hits and mode == "lexical":
             probe = retrieval.retrieve_dense(conn, scope, query, 1, model_name = model_name)
@@ -279,11 +311,13 @@ def search_for_autoinject(
                 strong = hits[:k]
         if not strong:
             return None
-        rows = store_rows(conn, strong)
+        strong = strong if scope_project_id else strong[:k]
+        sources = _hit_sources(conn, store_rows(conn, strong), strong)
     finally:
         conn.close()
-    text, sources = _format(rows, strong)
-    return (text, sources) if sources else None
+    if scope_project_id:
+        sources = source_quality.select_evidence(sources, [], k, query, exclude_generated=True)
+    return (render_sources(sources), sources) if sources else None
 
 
 def _drop_chunk_overlap(text: str, start: int | None, prev_end: int | None) -> str:

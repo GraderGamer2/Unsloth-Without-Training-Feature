@@ -1146,6 +1146,8 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
     }
     if "kind" not in document_source_cols:
         conn.execute("ALTER TABLE research_document_sources ADD COLUMN kind TEXT")
+    if "metadata_json" not in document_source_cols:
+        conn.execute("ALTER TABLE research_document_sources ADD COLUMN metadata_json TEXT")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS research_events (
