@@ -4,6 +4,10 @@ Active branch: `ryzen-7735hs-vulkan`
 Owner-approved requirements recorded: 2026-11-28  
 Read [AGENTS.md](AGENTS.md) before implementation.
 
+## Repository automation maintenance (2026-12-03)
+
+- Owner requested stopping automated pull requests and dissociating repository automation from upstream. GitHub reports this repository is already standalone (`fork: false`). Inherited Dependabot version-update configuration and upstream workflow files are removed from both the default and personal-build branches. Keep only the Ryzen Vulkan and manual AMD AppImage workflows, unchanged; preserve build scripts, tests, and existing caches. Dependency and security-alert review is manual. Repository-level Dependabot security-update settings require a separate check by the owner if inaccessible to the integration. No AppImage rebuild is necessary for this automation-only cleanup; no runtime performance or functionality claim is made.
+
 ## 1. Current status and release gate
 
 - **Current owner confirmation:** the owner confirmed the fixes from `efbbc290126ec1bf28ef477adf9bb32349503c0a` and authorized further reliability and performance work for the 7735HS and 680M. See section 14 for the latest test export and measurements.

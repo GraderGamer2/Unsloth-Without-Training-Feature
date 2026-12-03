@@ -36,6 +36,8 @@ The owner tested the source-discovery build based on commit 5cd4570 and explicit
 - Report the commit, branch, actual workflow status, and remaining verification limits to the owner. Never claim runtime success without a runtime test.
 - Do not force-push or delete branches unless the owner explicitly requests it.
 
+- Keep repository automation independent: do not restore inherited upstream workflows, scheduled jobs, automatic pin-update PRs or Dependabot configuration. Preserve both personal AppImage workflows and build-support scripts; review dependencies and security alerts manually. Apply automation-only fixes to the default branch as well when needed, without starting unnecessary builds.
+
 ## Roadmap maintenance
 
 Maintain one canonical roadmap. Add newly agreed requirements, record rejected designs so they are not reintroduced, and keep completed, pending, blocked and user-verified work distinct. Do not silently remove requirements or promote a proposed implementation to a verified feature.
