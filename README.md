@@ -15,6 +15,10 @@ Download this fork's AppImage from [GitHub Actions](https://github.com/GraderGam
 
 Report fork-specific problems through [this repository's issues](https://github.com/GraderGamer2/Unsloth-Without-Training-Feature/issues).
 
+## Independent repository automation
+
+Only the manual AMD AppImage workflow and the Ryzen Vulkan AppImage workflow are maintained. The Ryzen workflow builds on pushes to the active build branch or manual dispatch. Inherited upstream CI, release automation, scheduled jobs and Dependabot version updates are intentionally removed; dependency changes are reviewed manually. Keep dependency security alerts enabled, but disable automatic security-update pull requests in repository settings if enabled. Do not restore upstream automation wholesale.
+
 ## Origin and licensing
 
 This project is derived from [Unsloth](https://github.com/unslothai/unsloth), developed by its original authors and contributors, and incorporates upstream native inference engines. The fork modifications are maintained by GraderGamer2. Original copyright notices, license texts and third-party attribution remain applicable. See [LICENSE](LICENSE), [COPYING](COPYING), and [Studio's AGPL license](studio/LICENSE.AGPL-3.0).
